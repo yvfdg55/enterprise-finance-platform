@@ -1,0 +1,65 @@
+spring:
+  application:
+    name: enterprise-finance-platform
+  profiles:
+    default: dev
+  servlet:
+    multipart:
+      max-file-size: ${KYC_HTTP_MAX_FILE_SIZE:15MB}
+      max-request-size: ${KYC_HTTP_MAX_REQUEST_SIZE:16MB}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  session:
+    store-type: jdbc
+    timeout: ${IDENTITY_SESSION_TIMEOUT:30m}
+    jdbc:
+      initialize-schema: never
+
+identity:
+  auth:
+    bcrypt-strength: ${IDENTITY_BCRYPT_STRENGTH:12}
+    rate-limit:
+      max-attempts: ${LOGIN_RATE_LIMIT_MAX_ATTEMPTS:5}
+      window: ${LOGIN_RATE_LIMIT_WINDOW:1m}
+      max-tracked-clients: ${LOGIN_RATE_LIMIT_MAX_TRACKED_CLIENTS:10000}
+  mfa:
+    issuer: ${MFA_TOTP_ISSUER:Enterprise Finance Platform}
+    require-for-all: ${MFA_REQUIRED_FOR_ALL:false}
+    required-roles: ${MFA_REQUIRED_ROLES:}
+    keyring: ${MFA_ENCRYPTION_KEYRING:}
+    active-key-id: ${MFA_ENCRYPTION_ACTIVE_KEY_ID:}
+    totp-window: ${MFA_TOTP_WINDOW:1}
+    challenge-ttl: ${MFA_CHALLENGE_TTL:5m}
+    enrollment-pending-ttl: ${MFA_ENROLLMENT_PENDING_TTL:10m}
+
+kyc:
+  storage:
+    root-directory: ${KYC_STORAGE_PATH:/var/lib/enterprise-finance-platform/kyc-private}
+    encryption-key-base64: ${KYC_STORAGE_ENCRYPTION_KEY_BASE64:}
+
+server:
+  port: ${SERVER_PORT:8080}
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        secure: ${SESSION_COOKIE_SECURE:false}
+        same-site: strict
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+info:
+  app:
+    name: Enterprise Finance Platform
+    description: Modular monolith foundation

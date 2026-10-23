@@ -1,0 +1,20 @@
+app:
+  environment: test
+
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5433/platform_test
+    username: platform_test
+    password: ${TEST_DATABASE_PASSWORD}
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+      connection-timeout: 30000
+  flyway:
+    enabled: true
+
+kyc:
+  storage:
+    root-directory: ${java.io.tmpdir}/enterprise-finance-platform-kyc-test
+    # Test-only 256-bit key; production keys must be injected by a secret manager.
+    encryption-key-base64: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=

@@ -1,0 +1,14 @@
+app:
+  environment: dev
+
+spring:
+  flyway:
+    enabled: true
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/platform_dev}
+    username: ${DATABASE_USERNAME:platform_dev}
+    password: ${DATABASE_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
