@@ -102,7 +102,7 @@ public class IdentityDirectoryService {
         }
     }
 
-    @PreAuthorize("hasAuthority('identity:read')")
+    @PreAuthorize("hasAuthority('identity:read') and @privacyAuthorizationPolicy.mayAccess(authentication, 'IDENTITY_ACCOUNT')")
     @Transactional(readOnly = true)
     public Optional<IdentityUser> findUser(UUID id) {
         return userRepository.findWithRolesAndPermissionsById(id);

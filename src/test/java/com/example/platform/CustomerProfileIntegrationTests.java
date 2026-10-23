@@ -1,8 +1,10 @@
 package com.example.platform;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -20,6 +22,7 @@ import com.example.platform.identity.authentication.IdentityUserDetailsService;
 import com.example.platform.identity.persistence.IdentityPermissionRepository;
 import com.example.platform.identity.persistence.IdentityRoleRepository;
 import com.example.platform.identity.persistence.IdentityUserRepository;
+import com.example.platform.privacy.authorization.PrivacyAuthorizationPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -45,7 +48,8 @@ import org.springframework.test.web.servlet.MvcResult;
 class CustomerProfileIntegrationTests {
 
     private static final Set<String> CUSTOMER_OWNER_AUTHORITIES = Set.of(
-            "customer:create:own", "customer:read:own", "customer:update:own");
+            "customer:create:own", "customer:read:own", "customer:update:own",
+            "privacy:data:access:confidential");
 
     @Autowired private MockMvc mockMvc;
     @Autowired private ObjectMapper objectMapper;
@@ -54,6 +58,7 @@ class CustomerProfileIntegrationTests {
     @Autowired private IdentityRoleRepository identityRoleRepository;
     @Autowired private IdentityPermissionRepository identityPermissionRepository;
     @Autowired private IdentityUserDetailsService identityUserDetailsService;
+    @Autowired private PrivacyAuthorizationPolicy privacyAuthorizationPolicy;
 
     private UUID ownerId;
     private Authentication ownerAuthentication;
@@ -69,6 +74,7 @@ class CustomerProfileIntegrationTests {
                 identityUserDetailsService,
                 CUSTOMER_OWNER_AUTHORITIES);
         ownerAuthentication = authenticationFor(ownerId);
+        assertTrue(privacyAuthorizationPolicy.mayAccess(ownerAuthentication, "CUSTOMER_PROFILE"));
     }
 
     @AfterEach
@@ -158,7 +164,8 @@ class CustomerProfileIntegrationTests {
 
         UUID anotherUserId = IdentityAuthorizationTestSupport.installActor(
                 identityUserRepository, identityRoleRepository, identityPermissionRepository,
-                identityUserDetailsService, Set.of("customer:read:own", "customer:update:own"));
+                identityUserDetailsService, Set.of("customer:read:own", "customer:update:own",
+                        "privacy:data:access:confidential"));
         Authentication anotherUser = authenticationFor(anotherUserId);
 
         mockMvc.perform(get("/api/customers/{id}", profileId).with(authentication(anotherUser)))
@@ -225,10 +232,15 @@ class CustomerProfileIntegrationTests {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CUSTOMER_PROFILE_TYPE_MISMATCH"));
 
-        assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customer_profiles", Integer.class));
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM customer_profiles p
+                WHERE NOT EXISTS (SELECT 1 FROM customer_accounts a WHERE a.customer_profile_id = p.id)
+                """, Integer.class));
         assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customer_profiles WHERE profile_status <> 'DRAFT'", Integer.class));
         assertNull(jdbcTemplate.queryForObject("SELECT to_regclass('public.bank_accounts')", String.class));
-        assertNull(jdbcTemplate.queryForObject("SELECT to_regclass('public.customer_accounts')", String.class));
+        assertNotNull(jdbcTemplate.queryForObject("SELECT to_regclass('public.customer_accounts')", String.class));
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customer_accounts WHERE customer_profile_id = ?",
+                Integer.class, profileId));
         assertEquals(0, jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.columns
                 WHERE table_schema = 'public' AND table_name = 'identity_users'
@@ -243,8 +255,17 @@ class CustomerProfileIntegrationTests {
     }
 
     private void clearCustomerTables() {
-        jdbcTemplate.update("DELETE FROM individual_customer_details");
-        jdbcTemplate.update("DELETE FROM company_customer_details");
-        jdbcTemplate.update("DELETE FROM customer_profiles");
+        jdbcTemplate.update("""
+                DELETE FROM individual_customer_details WHERE customer_profile_id NOT IN (
+                    SELECT customer_profile_id FROM customer_accounts)
+                """);
+        jdbcTemplate.update("""
+                DELETE FROM company_customer_details WHERE customer_profile_id NOT IN (
+                    SELECT customer_profile_id FROM customer_accounts)
+                """);
+        jdbcTemplate.update("""
+                DELETE FROM customer_profiles WHERE id NOT IN (
+                    SELECT customer_profile_id FROM customer_accounts)
+                """);
     }
 }

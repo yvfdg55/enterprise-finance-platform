@@ -1,0 +1,146 @@
+package com.example.platform.accounts.persistence;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import com.example.platform.accounts.domain.CustomerAccountLedgerMappingRecord;
+import com.example.platform.accounts.domain.CustomerAccountLedgerMovementRecord;
+import com.example.platform.accounts.domain.CustomerAccountRecord;
+import com.example.platform.accounts.domain.CustomerAccountStatus;
+import com.example.platform.customer.domain.CustomerType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public class CustomerAccountRepository {
+
+    private final JdbcTemplate jdbc;
+
+    public CustomerAccountRepository(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public String nextAccountNumber() {
+        return jdbc.queryForObject(
+                "SELECT 'AC' || lpad(nextval('customer_account_number_seq')::text, 12, '0')",
+                String.class);
+    }
+
+    public Optional<CustomerAccountLedgerMappingRecord> findMapping(CustomerType type, String currencyCode) {
+        return jdbc.query("""
+                SELECT account_type, currency_code, ledger_control_account_id, configured_by_user_id, configured_at
+                FROM customer_account_ledger_mappings WHERE account_type = ? AND currency_code = ?
+                """, mappingMapper(), type.name(), currencyCode).stream().findFirst();
+    }
+
+    public int insertMapping(CustomerAccountLedgerMappingRecord mapping) {
+        return jdbc.update("""
+                INSERT INTO customer_account_ledger_mappings(
+                    account_type, currency_code, ledger_control_account_id, configured_by_user_id, configured_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT DO NOTHING
+                """, mapping.accountType().name(), mapping.currencyCode(), mapping.ledgerControlAccountId(),
+                mapping.configuredByUserId(), Timestamp.from(mapping.configuredAt()));
+    }
+
+    public void insertAccount(CustomerAccountRecord account) {
+        jdbc.update("""
+                INSERT INTO customer_accounts(account_id, account_number, customer_profile_id, account_type,
+                    base_currency, ledger_control_account_id, status, open_workflow_request_id,
+                    last_workflow_request_id, created_by_user_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, account.accountId(), account.accountNumber(), account.customerProfileId(),
+                account.accountType().name(), account.baseCurrency(), account.ledgerControlAccountId(),
+                account.status().name(), account.openWorkflowRequestId(), account.lastWorkflowRequestId(),
+                account.createdByUserId(), Timestamp.from(account.createdAt()), Timestamp.from(account.updatedAt()));
+    }
+
+    public Optional<CustomerAccountRecord> findAccount(UUID accountId, boolean lock) {
+        String sql = """
+                SELECT a.account_id, a.account_number, a.customer_profile_id, p.identity_user_id AS owner_identity_user_id,
+                       a.account_type, a.base_currency, a.ledger_control_account_id, a.status,
+                       a.open_workflow_request_id, a.last_workflow_request_id, a.created_by_user_id,
+                       a.created_at, a.updated_at
+                FROM customer_accounts a
+                JOIN customer_profiles p ON p.id = a.customer_profile_id
+                WHERE a.account_id = ?
+                """ + (lock ? " FOR UPDATE OF a" : "");
+        return jdbc.query(sql, accountMapper(), accountId).stream().findFirst();
+    }
+
+    public int insertWorkflowAction(UUID workflowRequestId, UUID accountId, String actionType, UUID actorId) {
+        return jdbc.update("""
+                INSERT INTO customer_account_workflow_actions(
+                    workflow_request_id, account_id, action_type, applied_by_user_id)
+                VALUES (?, ?, ?, ?)
+                """, workflowRequestId, accountId, actionType, actorId);
+    }
+
+    public int updateStatus(UUID accountId, CustomerAccountStatus status, UUID workflowRequestId) {
+        return jdbc.update("""
+                UPDATE customer_accounts SET status = ?, last_workflow_request_id = ?
+                WHERE account_id = ?
+                """, status.name(), workflowRequestId, accountId);
+    }
+
+    public Optional<CustomerAccountLedgerMovementRecord> findMovementByLedgerEntry(UUID entryId) {
+        return jdbc.query("""
+                SELECT movement_id, account_id, ledger_entry_id, reversal_of_movement_id,
+                       currency_code, side, amount
+                FROM customer_account_ledger_movements WHERE ledger_entry_id = ?
+                """, movementMapper(), entryId).stream().findFirst();
+    }
+
+    public int insertMovement(CustomerAccountLedgerMovementRecord movement) {
+        return jdbc.update("""
+                INSERT INTO customer_account_ledger_movements(
+                    movement_id, account_id, ledger_entry_id, reversal_of_movement_id,
+                    currency_code, side, amount)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, movement.movementId(), movement.accountId(), movement.ledgerEntryId(),
+                movement.reversalOfMovementId(), movement.currencyCode(), movement.side(), movement.amount());
+    }
+
+    public boolean hasExistingMappingForControlAccount(UUID controlAccountId, String currencyCode) {
+        Integer count = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_ledger_mappings
+                WHERE ledger_control_account_id = ? AND currency_code = ?
+                """, Integer.class, controlAccountId, currencyCode);
+        return count != null && count > 0;
+    }
+
+    private RowMapper<CustomerAccountLedgerMappingRecord> mappingMapper() {
+        return (rs, row) -> new CustomerAccountLedgerMappingRecord(
+                CustomerType.valueOf(rs.getString("account_type")), rs.getString("currency_code"),
+                rs.getObject("ledger_control_account_id", UUID.class),
+                rs.getObject("configured_by_user_id", UUID.class), rs.getTimestamp("configured_at").toInstant());
+    }
+
+    private RowMapper<CustomerAccountRecord> accountMapper() {
+        return this::mapAccount;
+    }
+
+    private CustomerAccountRecord mapAccount(ResultSet rs, int row) throws SQLException {
+        return new CustomerAccountRecord(rs.getObject("account_id", UUID.class), rs.getString("account_number"),
+                rs.getObject("customer_profile_id", UUID.class), rs.getObject("owner_identity_user_id", UUID.class),
+                CustomerType.valueOf(rs.getString("account_type")), rs.getString("base_currency"),
+                rs.getObject("ledger_control_account_id", UUID.class),
+                CustomerAccountStatus.valueOf(rs.getString("status")),
+                rs.getObject("open_workflow_request_id", UUID.class),
+                rs.getObject("last_workflow_request_id", UUID.class),
+                rs.getObject("created_by_user_id", UUID.class), rs.getTimestamp("created_at").toInstant(),
+                rs.getTimestamp("updated_at").toInstant());
+    }
+
+    private RowMapper<CustomerAccountLedgerMovementRecord> movementMapper() {
+        return (rs, row) -> new CustomerAccountLedgerMovementRecord(
+                rs.getObject("movement_id", UUID.class), rs.getObject("account_id", UUID.class),
+                rs.getObject("ledger_entry_id", UUID.class), rs.getObject("reversal_of_movement_id", UUID.class),
+                rs.getString("currency_code"), rs.getString("side"), rs.getBigDecimal("amount"));
+    }
+}

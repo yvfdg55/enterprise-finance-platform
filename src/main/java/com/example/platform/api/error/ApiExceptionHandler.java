@@ -15,6 +15,12 @@ import com.example.platform.customer.domain.CustomerProfileTypeMismatchException
 import com.example.platform.kyc.domain.KycException;
 import com.example.platform.kyc.storage.KycStorageUnavailableException;
 import com.example.platform.kyc.storage.KycStoredDataCorruptException;
+import com.example.platform.workflow.domain.WorkflowException;
+import com.example.platform.ledger.domain.LedgerException;
+import com.example.platform.accounts.domain.CustomerAccountException;
+import com.example.platform.privacy.application.PrivacyRedactor;
+import com.example.platform.privacy.domain.PrivacyException;
+import com.example.platform.transactionengine.domain.FinancialOperationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSource;
@@ -43,9 +49,11 @@ public class ApiExceptionHandler {
     private static final Logger LOGGER = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
     private final MessageSource messageSource;
+    private final PrivacyRedactor privacyRedactor;
 
-    public ApiExceptionHandler(MessageSource messageSource) {
+    public ApiExceptionHandler(MessageSource messageSource, PrivacyRedactor privacyRedactor) {
         this.messageSource = messageSource;
+        this.privacyRedactor = privacyRedactor;
     }
 
     @ExceptionHandler({BindException.class, ConstraintViolationException.class, HandlerMethodValidationException.class})
@@ -73,6 +81,31 @@ public class ApiExceptionHandler {
     @ExceptionHandler(AuditQueryException.class)
     ResponseEntity<ApiErrorResponse> handleInvalidAuditQuery(AuditQueryException exception) {
         return error(HttpStatus.BAD_REQUEST, "AUDIT_QUERY_INVALID", "error.audit.query_invalid");
+    }
+
+    @ExceptionHandler(WorkflowException.class)
+    ResponseEntity<ApiErrorResponse> handleWorkflowError(WorkflowException exception) {
+        return error(exception.getStatus(), exception.getErrorCode(), exception.getMessageKey());
+    }
+
+    @ExceptionHandler(LedgerException.class)
+    ResponseEntity<ApiErrorResponse> handleLedgerError(LedgerException exception) {
+        return error(exception.status(), exception.errorCode(), exception.messageKey());
+    }
+
+    @ExceptionHandler(CustomerAccountException.class)
+    ResponseEntity<ApiErrorResponse> handleCustomerAccountError(CustomerAccountException exception) {
+        return error(exception.status(), exception.code(), exception.messageKey());
+    }
+
+    @ExceptionHandler(PrivacyException.class)
+    ResponseEntity<ApiErrorResponse> handlePrivacyError(PrivacyException exception) {
+        return error(exception.status(), exception.code(), exception.messageKey());
+    }
+
+    @ExceptionHandler(FinancialOperationException.class)
+    ResponseEntity<ApiErrorResponse> handleFinancialOperationError(FinancialOperationException exception) {
+        return error(exception.status(), exception.errorCode(), exception.messageKey());
     }
 
     @ExceptionHandler(CustomerProfileAlreadyExistsException.class)
@@ -105,7 +138,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler(KycStoredDataCorruptException.class)
     ResponseEntity<ApiErrorResponse> handleKycStoredDataCorrupt(KycStoredDataCorruptException exception) {
         String traceId = TraceIdFilter.currentTraceId();
-        LOGGER.error("KYC stored payload authentication failed traceId={}", traceId);
+        LOGGER.error("KYC stored payload authentication failed traceId={}", privacyRedactor.redact(traceId));
         return error(HttpStatus.INTERNAL_SERVER_ERROR, "KYC_STORED_DATA_UNAVAILABLE", "error.internal", traceId);
     }
 
@@ -171,14 +204,14 @@ public class ApiExceptionHandler {
     @ExceptionHandler(DataAccessException.class)
     ResponseEntity<ApiErrorResponse> handleDataAccessFailure(DataAccessException exception) {
         String traceId = TraceIdFilter.currentTraceId();
-        LOGGER.error("API data access error code=DATA_ACCESS_ERROR traceId={}", traceId);
+        LOGGER.error("API data access error code=DATA_ACCESS_ERROR traceId={}", privacyRedactor.redact(traceId));
         return error(HttpStatus.INTERNAL_SERVER_ERROR, "DATA_ACCESS_ERROR", "error.data_access", traceId);
     }
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<ApiErrorResponse> handleUnexpectedError(Exception exception) {
         String traceId = TraceIdFilter.currentTraceId();
-        LOGGER.error("Unhandled API error code=INTERNAL_ERROR traceId={}", traceId);
+        LOGGER.error("Unhandled API error code=INTERNAL_ERROR traceId={}", privacyRedactor.redact(traceId));
         return error(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "error.internal", traceId);
     }
 
@@ -191,9 +224,11 @@ public class ApiExceptionHandler {
             String code,
             String messageKey,
             String traceId) {
-        String message = messageSource.getMessage(messageKey, null, LocaleContextHolder.getLocale());
+        String message = privacyRedactor.redact(
+                messageSource.getMessage(messageKey, null, LocaleContextHolder.getLocale()));
+        String safeTraceId = privacyRedactor.redact(traceId);
         ApiErrorResponse response = new ApiErrorResponse(
-                java.time.Instant.now(), status.value(), code, message, traceId);
+                java.time.Instant.now(), status.value(), code, message, safeTraceId);
         return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(response);
     }
 }

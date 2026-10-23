@@ -1,0 +1,294 @@
+package com.example.platform.accounts.application;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+import com.example.platform.accounts.domain.CustomerAccountException;
+import com.example.platform.accounts.domain.CustomerAccountLedgerMappingRecord;
+import com.example.platform.accounts.domain.CustomerAccountRecord;
+import com.example.platform.accounts.domain.CustomerAccountStatus;
+import com.example.platform.accounts.persistence.CustomerAccountRepository;
+import com.example.platform.audit.application.AuditEventService;
+import com.example.platform.audit.domain.AuditEventDraft;
+import com.example.platform.audit.domain.AuditOutcome;
+import com.example.platform.customer.application.CustomerAccountHolderEligibility;
+import com.example.platform.customer.application.CustomerAccountEligibilityQuery;
+import com.example.platform.identity.authentication.IdentityPrincipal;
+import com.example.platform.identity.domain.IdentityUserStatus;
+import com.example.platform.kyc.application.KycAccountEligibilityQuery;
+import com.example.platform.ledger.application.LedgerAccountPostingQueryService;
+import com.example.platform.privacy.authorization.PrivacyAuthorizationPolicy;
+import com.example.platform.workflow.application.WorkflowService;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class CustomerAccountService {
+
+    private static final Pattern CURRENCY = Pattern.compile("[A-Z]{3}");
+    private static final Pattern REASON = Pattern.compile("[A-Z][A-Z0-9_-]{0,63}");
+    private final CustomerAccountRepository accounts;
+    private final CustomerAccountBalanceHoldQuery balanceHolds;
+    private final CustomerAccountEligibilityQuery customerEligibility;
+    private final KycAccountEligibilityQuery kycEligibility;
+    private final WorkflowService workflows;
+    private final PrivacyAuthorizationPolicy privacy;
+    private final LedgerAccountPostingQueryService ledger;
+    private final AuditEventService auditEvents;
+
+    public CustomerAccountService(
+            CustomerAccountRepository accounts,
+            CustomerAccountBalanceHoldQuery balanceHolds,
+            CustomerAccountEligibilityQuery customerEligibility,
+            KycAccountEligibilityQuery kycEligibility,
+            WorkflowService workflows,
+            PrivacyAuthorizationPolicy privacy,
+            LedgerAccountPostingQueryService ledger,
+            AuditEventService auditEvents) {
+        this.accounts = accounts;
+        this.balanceHolds = balanceHolds;
+        this.customerEligibility = customerEligibility;
+        this.kycEligibility = kycEligibility;
+        this.workflows = workflows;
+        this.privacy = privacy;
+        this.ledger = ledger;
+        this.auditEvents = auditEvents;
+    }
+
+    @Transactional
+    public CustomerAccountRecord open(UUID customerProfileId, String currencyCode,
+            UUID approvedWorkflowRequestId, String reasonCode) {
+        UUID actorId = requireActor("accounts:open", false);
+        validateReason(reasonCode);
+        if (customerProfileId == null || approvedWorkflowRequestId == null || currencyCode == null
+                || !CURRENCY.matcher(currencyCode).matches()) {
+            throw badRequest("CUSTOMER_ACCOUNT_REQUEST_INVALID", "error.accounts.request_invalid");
+        }
+        CustomerAccountHolderEligibility holder = customerEligibility.findHolder(customerProfileId)
+                .orElseThrow(() -> notFound("CUSTOMER_ACCOUNT_CUSTOMER_NOT_FOUND", "error.accounts.customer_not_found"));
+        if (holder.identityStatus() != IdentityUserStatus.ACTIVE) {
+            throw conflict("CUSTOMER_ACCOUNT_IDENTITY_INACTIVE", "error.accounts.identity_inactive");
+        }
+        if (!workflows.isApprovedForResource(approvedWorkflowRequestId,
+                "ACCOUNT_OPEN", "CUSTOMER_PROFILE", customerProfileId)) {
+            throw conflict("CUSTOMER_ACCOUNT_APPROVAL_REQUIRED", "error.accounts.approval_required");
+        }
+        CustomerAccountLedgerMappingRecord mapping = accounts.findMapping(holder.customerType(), currencyCode)
+                .orElseThrow(() -> conflict("CUSTOMER_ACCOUNT_LEDGER_MAPPING_MISSING",
+                        "error.accounts.ledger_mapping_missing"));
+        UUID accountId = UUID.randomUUID();
+        Instant now = Instant.now();
+        CustomerAccountRecord record = new CustomerAccountRecord(accountId, accounts.nextAccountNumber(),
+                customerProfileId, holder.identityUserId(), holder.customerType(), currencyCode,
+                mapping.ledgerControlAccountId(), CustomerAccountStatus.PENDING_ACTIVATION,
+                approvedWorkflowRequestId, approvedWorkflowRequestId, actorId, now, now);
+        try {
+            accounts.insertAccount(record);
+        } catch (DataIntegrityViolationException exception) {
+            throw conflict("CUSTOMER_ACCOUNT_OPEN_CONFLICT", "error.accounts.open_conflict");
+        }
+        auditEvents.record(AuditEventDraft.user(actorId, "ACCOUNT.ACCOUNT_OPENED_PENDING", "ACCOUNTS",
+                approvedWorkflowRequestId, "CUSTOMER_ACCOUNT", accountId, approvedWorkflowRequestId,
+                null, CustomerAccountStatus.PENDING_ACTIVATION.name(), AuditOutcome.SUCCESS,
+                reasonCode, "ACCOUNT_OPENED_PENDING"));
+        return record;
+    }
+
+    @Transactional(readOnly = true)
+    public CustomerAccountRecord get(UUID accountId) {
+        CustomerAccountRecord account = requireAccount(accountId, false);
+        requireAccountRead(account, "accounts:read:own", "accounts:read:any", false);
+        return account;
+    }
+
+    @Transactional(readOnly = true)
+    public AccountBalance readBalance(UUID accountId) {
+        CustomerAccountRecord account = requireAccount(accountId, false);
+        requireAccountRead(account, "accounts:balance:read:own", "accounts:balance:read:any", true);
+        return calculateAndReconcile(account);
+    }
+
+    @Transactional
+    public CustomerAccountRecord activate(UUID accountId, UUID workflowRequestId, String reasonCode) {
+        return transition(accountId, workflowRequestId, reasonCode, "accounts:activate",
+                CustomerAccountStatus.PENDING_ACTIVATION, CustomerAccountStatus.ACTIVE,
+                "ACCOUNT_ACTIVATE", "ACTIVATE", false);
+    }
+
+    @Transactional
+    public CustomerAccountRecord freeze(UUID accountId, UUID workflowRequestId, String reasonCode) {
+        return transition(accountId, workflowRequestId, reasonCode, "accounts:freeze",
+                CustomerAccountStatus.ACTIVE, CustomerAccountStatus.FROZEN,
+                "ACCOUNT_FREEZE", "FREEZE", false);
+    }
+
+    @Transactional
+    public CustomerAccountRecord reactivate(UUID accountId, UUID workflowRequestId, String reasonCode) {
+        return transition(accountId, workflowRequestId, reasonCode, "accounts:reactivate",
+                CustomerAccountStatus.FROZEN, CustomerAccountStatus.ACTIVE,
+                "ACCOUNT_REACTIVATE", "REACTIVATE", false);
+    }
+
+    @Transactional
+    public CustomerAccountRecord close(UUID accountId, UUID workflowRequestId, String reasonCode) {
+        UUID actorId = requireActor("accounts:close", true);
+        validateReason(reasonCode);
+        CustomerAccountRecord current = requireAccount(accountId, true);
+        if (!workflows.isApprovedForResource(workflowRequestId, "ACCOUNT_CLOSE", "CUSTOMER_ACCOUNT", accountId)) {
+            throw conflict("CUSTOMER_ACCOUNT_APPROVAL_REQUIRED", "error.accounts.approval_required");
+        }
+        if (current.status() == CustomerAccountStatus.CLOSED) {
+            throw conflict("CUSTOMER_ACCOUNT_STATE_INVALID", "error.accounts.state_invalid");
+        }
+        if (balanceHolds.hasActiveReservations(accountId)) {
+            throw conflict("CUSTOMER_ACCOUNT_ACTIVE_BALANCE_RESERVATIONS", "error.accounts.active_balance_reservations");
+        }
+        AccountBalance balance = calculateAndReconcile(current);
+        if (balance.hasPendingLedgerEntries()) {
+            throw conflict("CUSTOMER_ACCOUNT_PENDING_LEDGER_ENTRIES", "error.accounts.pending_ledger_entries");
+        }
+        if (balance.amount().signum() != 0) {
+            throw conflict("CUSTOMER_ACCOUNT_NONZERO_BALANCE", "error.accounts.nonzero_balance");
+        }
+        return applyTransition(current, workflowRequestId, actorId, reasonCode,
+                CustomerAccountStatus.CLOSED, "CLOSE");
+    }
+
+    private CustomerAccountRecord transition(UUID accountId, UUID workflowRequestId, String reasonCode,
+            String authority, CustomerAccountStatus expected, CustomerAccountStatus next,
+            String requestType, String actionType, boolean requireBalanceClassification) {
+        UUID actorId = requireActor(authority, requireBalanceClassification);
+        validateReason(reasonCode);
+        CustomerAccountRecord current = requireAccount(accountId, true);
+        if (current.status() != expected) {
+            throw conflict("CUSTOMER_ACCOUNT_STATE_INVALID", "error.accounts.state_invalid");
+        }
+        if (!workflows.isApprovedForResource(workflowRequestId, requestType, "CUSTOMER_ACCOUNT", accountId)) {
+            throw conflict("CUSTOMER_ACCOUNT_APPROVAL_REQUIRED", "error.accounts.approval_required");
+        }
+        if (next == CustomerAccountStatus.ACTIVE) {
+            requireActivationEligibility(current);
+        }
+        return applyTransition(current, workflowRequestId, actorId, reasonCode, next, actionType);
+    }
+
+    private CustomerAccountRecord applyTransition(CustomerAccountRecord current, UUID workflowRequestId,
+            UUID actorId, String reasonCode, CustomerAccountStatus next, String actionType) {
+        try {
+            accounts.insertWorkflowAction(workflowRequestId, current.accountId(), actionType, actorId);
+        } catch (DataIntegrityViolationException exception) {
+            throw conflict("CUSTOMER_ACCOUNT_WORKFLOW_ALREADY_USED", "error.accounts.workflow_already_used");
+        }
+        if (accounts.updateStatus(current.accountId(), next, workflowRequestId) != 1) {
+            throw conflict("CUSTOMER_ACCOUNT_STATE_INVALID", "error.accounts.state_invalid");
+        }
+        auditEvents.record(AuditEventDraft.user(actorId, "ACCOUNT." + actionType, "ACCOUNTS",
+                workflowRequestId, "CUSTOMER_ACCOUNT", current.accountId(), workflowRequestId,
+                current.status().name(), next.name(), AuditOutcome.SUCCESS, reasonCode,
+                "ACCOUNT_" + actionType));
+        return accounts.findAccount(current.accountId(), false).orElseThrow(() ->
+                notFound("CUSTOMER_ACCOUNT_NOT_FOUND", "error.accounts.account_not_found"));
+    }
+
+    private void requireActivationEligibility(CustomerAccountRecord account) {
+        CustomerAccountHolderEligibility holder = customerEligibility.findHolder(account.customerProfileId())
+                .orElseThrow(() -> notFound("CUSTOMER_ACCOUNT_CUSTOMER_NOT_FOUND", "error.accounts.customer_not_found"));
+        if (holder.identityStatus() != IdentityUserStatus.ACTIVE) {
+            throw conflict("CUSTOMER_ACCOUNT_IDENTITY_INACTIVE", "error.accounts.identity_inactive");
+        }
+        if (!kycEligibility.hasCurrentApprovedCase(account.customerProfileId())) {
+            throw conflict("CUSTOMER_ACCOUNT_KYC_NOT_APPROVED", "error.accounts.kyc_not_approved");
+        }
+    }
+
+    private AccountBalance calculateAndReconcile(CustomerAccountRecord account) {
+        BigDecimal accountBalance = ledger.customerAccountSubledgerBalance(account.accountId(), account.baseCurrency());
+        BigDecimal subledgerTotal = ledger.customerSubledgersTotal(
+                account.ledgerControlAccountId(), account.baseCurrency());
+        BigDecimal generalLedgerBalance = ledger.generalLedgerBalance(
+                account.ledgerControlAccountId(), account.baseCurrency());
+        if (subledgerTotal.compareTo(generalLedgerBalance) != 0) {
+            throw conflict("CUSTOMER_ACCOUNT_RECONCILIATION_FAILED", "error.accounts.reconciliation_failed");
+        }
+        return new AccountBalance(account, accountBalance, ledger.hasPendingCustomerEntries(account.accountId()));
+    }
+
+    private CustomerAccountRecord requireAccount(UUID accountId, boolean lock) {
+        if (accountId == null) {
+            throw notFound("CUSTOMER_ACCOUNT_NOT_FOUND", "error.accounts.account_not_found");
+        }
+        return accounts.findAccount(accountId, lock).orElseThrow(() ->
+                notFound("CUSTOMER_ACCOUNT_NOT_FOUND", "error.accounts.account_not_found"));
+    }
+
+    private void requireAccountRead(CustomerAccountRecord account, String ownAuthority,
+            String anyAuthority, boolean requireBalanceClassification) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        IdentityPrincipal principal = principal(authentication);
+        if (principal == null || !privacy.mayAccess(authentication, "CUSTOMER_ACCOUNT")
+                || (requireBalanceClassification && !privacy.mayAccess(authentication, "CUSTOMER_ACCOUNT_BALANCE"))) {
+            throw new AccessDeniedException("The account data classification does not allow this access");
+        }
+        if (hasAuthority(authentication, anyAuthority)) {
+            return;
+        }
+        if (!hasAuthority(authentication, ownAuthority) || !principal.getUserId().equals(account.ownerIdentityUserId())) {
+            throw new AccessDeniedException("The account is not visible to this identity");
+        }
+    }
+
+    private UUID requireActor(String authority, boolean requireBalanceClassification) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        IdentityPrincipal principal = principal(authentication);
+        if (principal == null || !hasAuthority(authentication, authority)) {
+            throw new AccessDeniedException("The required customer-account authority is missing");
+        }
+        if (!privacy.mayAccess(authentication, "CUSTOMER_ACCOUNT")
+                || (requireBalanceClassification
+                        && !privacy.mayAccess(authentication, "CUSTOMER_ACCOUNT_BALANCE"))) {
+            throw new AccessDeniedException("The account data classification does not allow this operation");
+        }
+        return principal.getUserId();
+    }
+
+    private IdentityPrincipal principal(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()
+                || !(authentication.getPrincipal() instanceof IdentityPrincipal identityPrincipal)) {
+            return null;
+        }
+        return identityPrincipal;
+    }
+
+    private boolean hasAuthority(Authentication authentication, String required) {
+        return authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(authority -> required.equals(authority.getAuthority()));
+    }
+
+    private void validateReason(String reasonCode) {
+        if (reasonCode == null || !REASON.matcher(reasonCode).matches()) {
+            throw badRequest("CUSTOMER_ACCOUNT_REQUEST_INVALID", "error.accounts.request_invalid");
+        }
+    }
+
+    private CustomerAccountException notFound(String code, String key) {
+        return new CustomerAccountException(HttpStatus.NOT_FOUND, code, key);
+    }
+
+    private CustomerAccountException badRequest(String code, String key) {
+        return new CustomerAccountException(HttpStatus.BAD_REQUEST, code, key);
+    }
+
+    private CustomerAccountException conflict(String code, String key) {
+        return new CustomerAccountException(HttpStatus.CONFLICT, code, key);
+    }
+
+    public record AccountBalance(CustomerAccountRecord account, BigDecimal amount, boolean hasPendingLedgerEntries) {
+    }
+}

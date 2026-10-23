@@ -473,9 +473,7 @@ class IdentityMfaIntegrationTests {
         jdbcTemplate.update("DELETE FROM SPRING_SESSION");
         jdbcTemplate.update("DELETE FROM identity_user_lifecycle_audit");
         jdbcTemplate.update("DELETE FROM identity_authorization_audit");
-        userRepository.deleteAllInBatch();
-        roleRepository.deleteAllInBatch();
-        permissionRepository.deleteAllInBatch();
+        IdentityAuthorizationTestSupport.cleanUnreferencedIdentityFixtures(jdbcTemplate);
     }
 
     private static String randomPassword() {

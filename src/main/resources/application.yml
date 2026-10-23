@@ -63,3 +63,6 @@ info:
   app:
     name: Enterprise Finance Platform
     description: Modular monolith foundation
+logging:
+  pattern:
+    level: "%5p [traceId:%X{traceId:-}]"

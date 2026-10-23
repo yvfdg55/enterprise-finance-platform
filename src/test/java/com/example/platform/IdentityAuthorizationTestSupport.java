@@ -11,6 +11,7 @@ import com.example.platform.identity.domain.IdentityUserStatus;
 import com.example.platform.identity.persistence.IdentityPermissionRepository;
 import com.example.platform.identity.persistence.IdentityRoleRepository;
 import com.example.platform.identity.persistence.IdentityUserRepository;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -20,6 +21,7 @@ final class IdentityAuthorizationTestSupport {
 
     static final Set<String> ADMIN_AUTHORITIES = Set.of(
             "identity:read",
+            "privacy:data:access:confidential",
             "identity:users:create",
             "identity:users:activate",
             "identity:users:status:manage",
@@ -59,6 +61,44 @@ final class IdentityAuthorizationTestSupport {
                 principal, null, principal.getAuthorities()));
         SecurityContextHolder.setContext(context);
         return actor.getId();
+    }
+
+    /**
+     * Removes disposable identity fixtures but preserves identities referenced by durable domain records.
+     * In particular, approved workflow and customer-account history must never be orphaned by test cleanup.
+     */
+    static void cleanUnreferencedIdentityFixtures(JdbcTemplate jdbc) {
+        jdbc.update("""
+                DELETE FROM identity_users u
+                WHERE NOT EXISTS (SELECT 1 FROM customer_profiles t WHERE t.identity_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM kyc_cases t WHERE t.applicant_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM kyc_documents t WHERE t.uploaded_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM kyc_document_requests t WHERE t.requested_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM kyc_document_reviews t
+                                  WHERE t.applicant_user_id = u.id OR t.reviewer_user_id = u.id OR t.approver_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM kyc_audit_events t WHERE t.actor_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM privacy_data_requests t
+                                  WHERE t.requested_by_user_id = u.id OR t.subject_user_id = u.id
+                                     OR t.decided_by_user_id = u.id OR t.fulfilled_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM privacy_legal_holds t
+                                  WHERE t.subject_user_id = u.id OR t.placed_by_user_id = u.id OR t.cleared_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM privacy_retention_policies t
+                                  WHERE t.proposed_by_user_id = u.id OR t.approved_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM workflow_requests t
+                                  WHERE t.owner_user_id = u.id OR t.created_by_user_id = u.id
+                                     OR t.decision_by_user_id = u.id OR t.cancelled_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM workflow_request_steps t WHERE t.approver_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM customer_accounts t WHERE t.created_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM customer_account_workflow_actions t WHERE t.applied_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM customer_account_ledger_mappings t WHERE t.configured_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM ledger_currency_policies t WHERE t.configured_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM ledger_accounts t WHERE t.created_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM transaction_engine_operations t WHERE t.created_by_user_id = u.id)
+                """);
+        jdbc.update("DELETE FROM identity_roles r WHERE NOT EXISTS "
+                + "(SELECT 1 FROM identity_user_roles ur WHERE ur.role_id = r.id)");
+        jdbc.update("DELETE FROM identity_permissions p WHERE NOT EXISTS "
+                + "(SELECT 1 FROM identity_role_permissions rp WHERE rp.permission_id = p.id)");
     }
 
 }

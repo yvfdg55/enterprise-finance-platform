@@ -18,3 +18,7 @@ kyc:
     root-directory: ${java.io.tmpdir}/enterprise-finance-platform-kyc-test
     # Test-only 256-bit key; production keys must be injected by a secret manager.
     encryption-key-base64: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
+workflow:
+  expiry:
+    poll-interval: 3600000

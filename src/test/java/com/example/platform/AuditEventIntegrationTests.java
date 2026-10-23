@@ -9,6 +9,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -62,11 +63,10 @@ class AuditEventIntegrationTests {
         jdbcTemplate.update("DELETE FROM SPRING_SESSION");
         jdbcTemplate.update("DELETE FROM identity_user_lifecycle_audit");
         jdbcTemplate.update("DELETE FROM identity_authorization_audit");
-        userRepository.deleteAllInBatch();
-        roleRepository.deleteAllInBatch();
-        permissionRepository.deleteAllInBatch();
+        IdentityAuthorizationTestSupport.cleanUnreferencedIdentityFixtures(jdbcTemplate);
         actorId = IdentityAuthorizationTestSupport.installActor(userRepository, roleRepository,
-                permissionRepository, userDetailsService, Set.of("audit:events:read"));
+                permissionRepository, userDetailsService,
+                Set.of("audit:events:read", "privacy:data:access:confidential"));
         IdentityPrincipal principal = userDetailsService.loadPrincipalById(actorId);
         auditor = UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities());
     }
@@ -75,6 +75,16 @@ class AuditEventIntegrationTests {
     void clearThreadContext() {
         MDC.remove("traceId");
         SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void addsARequestTraceIdToTheResponseForCrossLogCorrelation() throws Exception {
+        String traceId = mockMvc.perform(get("/actuator/health"))
+                .andExpect(status().isOk())
+                .andExpect(header().exists("X-Trace-Id"))
+                .andReturn().getResponse().getHeader("X-Trace-Id");
+
+        UUID.fromString(traceId);
     }
 
     @Test

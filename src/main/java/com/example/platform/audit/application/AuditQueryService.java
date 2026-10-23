@@ -7,6 +7,7 @@ import com.example.platform.audit.domain.AuditQueryException;
 import com.example.platform.audit.domain.AuditSearchCriteria;
 import com.example.platform.audit.domain.AuditSearchPage;
 import com.example.platform.audit.persistence.AuditEventRepository;
+import com.example.platform.privacy.authorization.PrivacyAuthorizationPolicy;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,12 +19,14 @@ public class AuditQueryService {
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
     private static final long MAX_RANGE_DAYS = 366;
     private final AuditEventRepository repository;
+    private final PrivacyAuthorizationPolicy privacy;
 
-    public AuditQueryService(AuditEventRepository repository) {
+    public AuditQueryService(AuditEventRepository repository, PrivacyAuthorizationPolicy privacy) {
         this.repository = repository;
+        this.privacy = privacy;
     }
 
-    @PreAuthorize("hasAuthority('audit:events:read')")
+    @PreAuthorize("hasAuthority('audit:events:read') and @privacyAuthorizationPolicy.mayAccess(authentication, 'AUDIT_EVENT')")
     @Transactional(readOnly = true)
     public AuditSearchPage search(AuditSearchCriteria criteria) {
         validate(criteria);

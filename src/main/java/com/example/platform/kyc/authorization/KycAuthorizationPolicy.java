@@ -7,6 +7,7 @@ import com.example.platform.identity.authentication.IdentityPrincipal;
 import com.example.platform.kyc.domain.KycDocumentRecord;
 import com.example.platform.kyc.domain.KycReviewRecord;
 import com.example.platform.kyc.persistence.KycRepository;
+import com.example.platform.privacy.authorization.PrivacyAuthorizationPolicy;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 
@@ -15,36 +16,46 @@ public class KycAuthorizationPolicy {
 
     private final CustomerProfileRepository customerProfiles;
     private final KycRepository kyc;
+    private final PrivacyAuthorizationPolicy privacy;
 
-    public KycAuthorizationPolicy(CustomerProfileRepository customerProfiles, KycRepository kyc) {
+    public KycAuthorizationPolicy(CustomerProfileRepository customerProfiles, KycRepository kyc,
+            PrivacyAuthorizationPolicy privacy) {
         this.customerProfiles = customerProfiles;
         this.kyc = kyc;
+        this.privacy = privacy;
     }
 
     public boolean canCreateCase(Authentication authentication, UUID customerProfileId) {
         UUID userId = userId(authentication);
-        return has(authentication, "kyc:case:create:own") && userId != null
+        return privacy.mayAccess(authentication, "KYC_CASE")
+                && has(authentication, "kyc:case:create:own") && userId != null
                 && customerProfiles.existsByIdAndIdentityUser_Id(customerProfileId, userId);
     }
 
     public boolean canReadCase(Authentication authentication, UUID caseId) {
         UUID userId = userId(authentication);
-        return (has(authentication, "kyc:case:read:own") && userId != null && kyc.isApplicant(caseId, userId))
-                || has(authentication, "kyc:case:read:any");
+        return privacy.mayAccess(authentication, "KYC_CASE")
+                && ((has(authentication, "kyc:case:read:own") && userId != null && kyc.isApplicant(caseId, userId))
+                        || has(authentication, "kyc:case:read:any"));
     }
 
     public boolean canSubmitCase(Authentication authentication, UUID caseId) {
         UUID userId = userId(authentication);
-        return has(authentication, "kyc:case:submit:own") && userId != null && kyc.isApplicant(caseId, userId);
+        return privacy.mayAccess(authentication, "KYC_CASE") && has(authentication, "kyc:case:submit:own")
+                && userId != null && kyc.isApplicant(caseId, userId);
     }
 
     public boolean canUpload(Authentication authentication, UUID caseId) {
         UUID userId = userId(authentication);
-        return has(authentication, "kyc:document:upload:own") && userId != null && kyc.isApplicant(caseId, userId);
+        return privacy.mayAccess(authentication, "KYC_DOCUMENT") && has(authentication, "kyc:document:upload:own")
+                && userId != null && kyc.isApplicant(caseId, userId);
     }
 
     public boolean canProcess(Authentication authentication, UUID documentId) {
         UUID userId = userId(authentication);
+        if (!privacy.mayAccess(authentication, "KYC_DOCUMENT")) {
+            return false;
+        }
         if (has(authentication, "kyc:document:process")) {
             return true;
         }
@@ -55,6 +66,9 @@ public class KycAuthorizationPolicy {
 
     public boolean canReadContent(Authentication authentication, UUID documentId) {
         UUID userId = userId(authentication);
+        if (!privacy.mayAccess(authentication, "KYC_DOCUMENT")) {
+            return false;
+        }
         KycDocumentRecord document = kyc.findDocument(documentId).orElse(null);
         if (document == null) {
             return false;
@@ -66,6 +80,9 @@ public class KycAuthorizationPolicy {
 
     public boolean canReview(Authentication authentication, UUID documentId) {
         UUID userId = userId(authentication);
+        if (!privacy.mayAccess(authentication, "KYC_DOCUMENT")) {
+            return false;
+        }
         KycDocumentRecord document = kyc.findDocument(documentId).orElse(null);
         return has(authentication, "kyc:document:review") && userId != null && document != null
                 && !kyc.isApplicant(document.caseId(), userId);
@@ -73,6 +90,9 @@ public class KycAuthorizationPolicy {
 
     public boolean canApprove(Authentication authentication, UUID reviewId) {
         UUID userId = userId(authentication);
+        if (!privacy.mayAccess(authentication, "KYC_DOCUMENT")) {
+            return false;
+        }
         KycReviewRecord review = kyc.findReview(reviewId).orElse(null);
         return has(authentication, "kyc:decision:approve") && userId != null && review != null
                 && review.approvalStatus() == KycReviewRecord.ApprovalStatus.PENDING
@@ -81,18 +101,22 @@ public class KycAuthorizationPolicy {
 
     public boolean canRequestDocument(Authentication authentication, UUID caseId) {
         UUID userId = userId(authentication);
-        return has(authentication, "kyc:document:request") && userId != null && !kyc.isApplicant(caseId, userId);
+        return privacy.mayAccess(authentication, "KYC_CASE") && has(authentication, "kyc:document:request")
+                && userId != null && !kyc.isApplicant(caseId, userId);
     }
 
     public boolean canTriggerVerification(Authentication authentication, UUID documentId) {
         UUID userId = userId(authentication);
+        if (!privacy.mayAccess(authentication, "KYC_DOCUMENT")) {
+            return false;
+        }
         KycDocumentRecord document = kyc.findDocument(documentId).orElse(null);
         return has(authentication, "kyc:verification:trigger") && userId != null && document != null
                 && !kyc.isApplicant(document.caseId(), userId);
     }
 
     public boolean canReadReviewQueue(Authentication authentication) {
-        return has(authentication, "kyc:review:read");
+        return has(authentication, "kyc:review:read") && privacy.mayAccess(authentication, "KYC_DOCUMENT");
     }
 
     private boolean has(Authentication authentication, String authority) {

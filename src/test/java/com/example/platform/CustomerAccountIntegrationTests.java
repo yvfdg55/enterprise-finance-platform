@@ -1,0 +1,339 @@
+package com.example.platform;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import com.example.platform.accounts.api.OpenCustomerAccountRequest;
+import com.example.platform.accounts.application.CustomerAccountLedgerMappingService;
+import com.example.platform.accounts.application.CustomerAccountService;
+import com.example.platform.accounts.domain.CustomerAccountException;
+import com.example.platform.customer.domain.CustomerProfile;
+import com.example.platform.customer.domain.CustomerType;
+import com.example.platform.customer.persistence.CustomerProfileRepository;
+import com.example.platform.identity.authentication.IdentityPrincipal;
+import com.example.platform.identity.authentication.IdentityUserDetailsService;
+import com.example.platform.identity.domain.IdentityUser;
+import com.example.platform.identity.persistence.IdentityPermissionRepository;
+import com.example.platform.identity.persistence.IdentityRoleRepository;
+import com.example.platform.identity.persistence.IdentityUserRepository;
+import com.example.platform.kyc.application.KycAccountEligibilityQuery;
+import com.example.platform.ledger.application.CreateLedgerAccount;
+import com.example.platform.ledger.application.JournalDraft;
+import com.example.platform.ledger.application.JournalLineDraft;
+import com.example.platform.ledger.application.LedgerAccountService;
+import com.example.platform.ledger.application.LedgerCurrencyPolicyService;
+import com.example.platform.ledger.application.LedgerJournalService;
+import com.example.platform.ledger.domain.LedgerAccountType;
+import com.example.platform.ledger.domain.LedgerLineSide;
+import com.example.platform.workflow.api.CreateWorkflowRequest;
+import com.example.platform.workflow.application.WorkflowService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataAccessException;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class CustomerAccountIntegrationTests {
+
+    private static final String CURRENCY = "EGP";
+    private static final String CONTROL_ACCOUNT_CODE = "TEST_ACCOUNTS_CUSTOMER_CONTROL";
+    private static final String OFFSET_ACCOUNT_CODE = "TEST_ACCOUNTS_FUNDING_OFFSET";
+    private static final Set<String> PLATFORM_AUTHORITIES = Set.of(
+            "privacy:data:access:confidential", "privacy:data:access:highly_sensitive",
+            "ledger:currency:policy:manage", "ledger:accounts:manage", "ledger:accounts:read",
+            "ledger:entries:create", "ledger:entries:post", "ledger:entries:reverse",
+            "accounts:ledger-mappings:manage", "accounts:approve");
+    private static final Set<String> OWNER_AUTHORITIES = Set.of(
+            "workflow:requests:create", "accounts:open", "accounts:activate", "accounts:close",
+            "accounts:read:own", "accounts:balance:read:own",
+            "customer:create:own", "privacy:data:access:confidential",
+            "privacy:data:access:highly_sensitive");
+    private static final Set<String> APPROVER_AUTHORITIES = Set.of(
+            "accounts:approve", "accounts:activate", "accounts:close",
+            "privacy:data:access:confidential", "privacy:data:access:highly_sensitive");
+
+    @Autowired private MockMvc mockMvc;
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired private IdentityUserRepository users;
+    @Autowired private IdentityRoleRepository roles;
+    @Autowired private IdentityPermissionRepository permissions;
+    @Autowired private IdentityUserDetailsService userDetails;
+    @Autowired private CustomerProfileRepository profiles;
+    @Autowired private CustomerAccountService accounts;
+    @Autowired private CustomerAccountLedgerMappingService mappings;
+    @Autowired private WorkflowService workflows;
+    @Autowired private LedgerCurrencyPolicyService currencies;
+    @Autowired private LedgerAccountService ledgerAccounts;
+    @Autowired private LedgerJournalService journals;
+
+    private UUID platformActorId;
+    private UUID controlAccountId;
+    private UUID offsetAccountId;
+
+    @BeforeEach
+    void prepareLedgerControlConfiguration() {
+        SecurityContextHolder.clearContext();
+        jdbc.update("""
+                UPDATE privacy_data_categories SET classification = 'CONFIDENTIAL', active = TRUE,
+                    updated_at = CURRENT_TIMESTAMP WHERE category_code = 'CUSTOMER_ACCOUNT'
+                """);
+        jdbc.update("""
+                UPDATE privacy_data_categories SET classification = 'HIGHLY_SENSITIVE', active = TRUE,
+                    updated_at = CURRENT_TIMESTAMP WHERE category_code = 'CUSTOMER_ACCOUNT_BALANCE'
+                """);
+        platformActorId = actor(PLATFORM_AUTHORITIES);
+        setActor(platformActorId);
+        currencies.configure(CURRENCY, 2, RoundingMode.HALF_UP);
+        controlAccountId = findOrCreateLedgerAccount(CONTROL_ACCOUNT_CODE, LedgerAccountType.LIABILITY,
+                "Synthetic customer deposit control", "حساب تحكم لودائع العملاء الاصطناعية");
+        offsetAccountId = findOrCreateLedgerAccount(OFFSET_ACCOUNT_CODE, LedgerAccountType.ASSET,
+                "Synthetic funding offset", "حساب مقابل للتمويل الاصطناعي");
+        Integer mappingCount = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_ledger_mappings
+                WHERE account_type = 'INDIVIDUAL' AND currency_code = ?
+                """, Integer.class, CURRENCY);
+        if (mappingCount == null || mappingCount == 0) {
+            mappings.configure(CustomerType.INDIVIDUAL, CURRENCY, controlAccountId);
+        } else {
+            controlAccountId = jdbc.queryForObject("""
+                    SELECT ledger_control_account_id FROM customer_account_ledger_mappings
+                    WHERE account_type = 'INDIVIDUAL' AND currency_code = ?
+                    """, UUID.class, CURRENCY);
+        }
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void openingRequiresApprovedWorkflowAndReturnsBilingualValidationMessages() throws Exception {
+        UUID ownerId = actor(OWNER_AUTHORITIES);
+        UUID approverId = actor(APPROVER_AUTHORITIES);
+        UUID profileId = createIndividualProfile(ownerId);
+        UUID openRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_OPEN", profileId, "ACCOUNT_OPEN");
+        Authentication owner = authenticationFor(ownerId);
+        OpenCustomerAccountRequest command = new OpenCustomerAccountRequest(
+                profileId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
+
+        mockMvc.perform(post("/api/accounts").with(authentication(owner)).with(csrf())
+                        .header("Accept-Language", "ar")
+                        .contentType(MediaType.APPLICATION_JSON).content(new com.fasterxml.jackson.databind.ObjectMapper()
+                                .writeValueAsString(command)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CUSTOMER_ACCOUNT_APPROVAL_REQUIRED"))
+                .andExpect(jsonPath("$.message").value("يلزم وجود طلب سير عمل معتمد ومطابق."));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM customer_accounts WHERE customer_profile_id = ?",
+                Integer.class, profileId));
+
+        setActor(approverId);
+        workflows.approve(openRequestId, "OPEN_APPROVED");
+        mockMvc.perform(post("/api/accounts").with(authentication(owner)).with(csrf())
+                        .header("Accept-Language", "en")
+                        .contentType(MediaType.APPLICATION_JSON).content(new com.fasterxml.jackson.databind.ObjectMapper()
+                                .writeValueAsString(command)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.account.status").value("PENDING_ACTIVATION"))
+                .andExpect(jsonPath("$.account.accountNumber").value(org.hamcrest.Matchers.matchesPattern("AC[0-9]{12}")));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM customer_accounts WHERE customer_profile_id = ?",
+                Integer.class, profileId));
+    }
+
+    @Test
+    void activationRequiresVerifiedKycAndPostedGlMovementsReconcileAndCloseOnlyAtZero() {
+        UUID ownerId = actor(OWNER_AUTHORITIES);
+        UUID approverId = actor(APPROVER_AUTHORITIES);
+        UUID profileId = createIndividualProfile(ownerId);
+        UUID openRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_OPEN", profileId, "ACCOUNT_OPEN");
+        setActor(approverId);
+        workflows.approve(openRequestId, "OPEN_APPROVED");
+        setActor(ownerId);
+        var account = accounts.open(profileId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
+
+        UUID activationRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_ACTIVATE",
+                account.accountId(), "ACCOUNT_ACTIVATE");
+        setActor(approverId);
+        workflows.approve(activationRequestId, "ACTIVATE_APPROVED");
+        setActor(approverId);
+        CustomerAccountException noKyc = assertThrows(CustomerAccountException.class,
+                () -> accounts.activate(account.accountId(), activationRequestId, "KYC_REQUIRED"));
+        assertEquals("CUSTOMER_ACCOUNT_KYC_NOT_APPROVED", noKyc.code());
+        assertEquals("PENDING_ACTIVATION", jdbc.queryForObject(
+                "SELECT status FROM customer_accounts WHERE account_id = ?", String.class, account.accountId()));
+
+        UUID posterId = platformActorId;
+        String failedPostKey = "pending-account-post-" + UUID.randomUUID();
+        setActor(posterId);
+        assertThrows(CustomerAccountException.class, () -> postFunding(account.accountId(), failedPostKey));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries
+                WHERE source_code = 'CUSTOMER_ACCOUNT' AND source_id = ?
+                """, Integer.class, account.accountId()));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_ledger_movements WHERE account_id = ?
+                """, Integer.class, account.accountId()));
+
+        insertVerifiedKycCase(profileId, ownerId);
+        setActor(approverId);
+        assertEquals("ACTIVE", accounts.activate(account.accountId(), activationRequestId, "KYC_VERIFIED").status().name());
+
+        setActor(posterId);
+        var posted = postFunding(account.accountId(), "account-funding-" + UUID.randomUUID());
+        assertEquals("POSTED", posted.status().name());
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_ledger_movements WHERE account_id = ? AND ledger_entry_id = ?
+                """, Integer.class, account.accountId(), posted.entryId()));
+        assertEquals(new BigDecimal("25.00"), readBalanceAsOwner(account.accountId(), ownerId));
+
+        UUID firstCloseRequest = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_CLOSE",
+                account.accountId(), "ACCOUNT_CLOSE");
+        setActor(approverId);
+        workflows.approve(firstCloseRequest, "CLOSE_APPROVED");
+        setActor(ownerId);
+        CustomerAccountException nonzeroClose = assertThrows(CustomerAccountException.class,
+                () -> accounts.close(account.accountId(), firstCloseRequest, "CLOSE_NONZERO"));
+        assertEquals("CUSTOMER_ACCOUNT_NONZERO_BALANCE", nonzeroClose.code());
+        assertEquals("ACTIVE", jdbc.queryForObject(
+                "SELECT status FROM customer_accounts WHERE account_id = ?", String.class, account.accountId()));
+
+        setActor(posterId);
+        journals.reversePostedEntry(posted.entryId(), "ACCOUNT_FUNDING_REVERSAL",
+                "account-reversal-" + UUID.randomUUID());
+        assertEquals(2, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_ledger_movements WHERE account_id = ?
+                """, Integer.class, account.accountId()));
+        assertEquals(BigDecimal.ZERO.setScale(2), readBalanceAsOwner(account.accountId(), ownerId));
+
+        UUID finalCloseRequest = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_CLOSE",
+                account.accountId(), "ACCOUNT_CLOSE");
+        setActor(approverId);
+        workflows.approve(finalCloseRequest, "ZERO_BALANCE_CLOSE_APPROVED");
+        setActor(ownerId);
+        assertEquals("CLOSED", accounts.close(account.accountId(), finalCloseRequest, "CLOSE_ZERO").status().name());
+
+        assertThrows(DataAccessException.class, () -> jdbc.update("""
+                UPDATE customer_account_ledger_movements SET amount = 999.99 WHERE account_id = ?
+                """, account.accountId()));
+        assertThrows(DataAccessException.class, () -> jdbc.update("""
+                DELETE FROM customer_account_ledger_movements WHERE account_id = ?
+                """, account.accountId()));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM audit_events WHERE event_type = 'ACCOUNT.LEDGER_MOVEMENT_LINKED'
+                  AND subject_id = ? AND actor_user_id = ?
+                """, Integer.class, account.accountId(), posterId));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM audit_events WHERE event_type = 'ACCOUNT.LEDGER_REVERSAL_LINKED'
+                  AND subject_id = ? AND actor_user_id = ?
+                """, Integer.class, account.accountId(), posterId));
+    }
+
+    @Test
+    void accountAndBalanceEndpointsRejectAnAuthenticatedUserWithoutAccountPermissions() throws Exception {
+        UUID ownerId = actor(OWNER_AUTHORITIES);
+        UUID approverId = actor(APPROVER_AUTHORITIES);
+        UUID profileId = createIndividualProfile(ownerId);
+        UUID openRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_OPEN", profileId, "ACCOUNT_OPEN");
+        setActor(approverId);
+        workflows.approve(openRequestId, "OPEN_APPROVED");
+        setActor(ownerId);
+        var account = accounts.open(profileId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
+
+        UUID unauthorizedId = actor(Set.of("identity:read", "privacy:data:access:confidential"));
+        Authentication unauthorized = authenticationFor(unauthorizedId);
+        mockMvc.perform(get("/api/accounts/{id}", account.accountId()).with(authentication(unauthorized)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/accounts/{id}/balance", account.accountId()).with(authentication(unauthorized)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/accounts/{id}/balance", account.accountId()).with(user("ordinary-user")))
+                .andExpect(status().isForbidden());
+    }
+
+    private UUID createIndividualProfile(UUID ownerId) {
+        IdentityUser owner = users.findById(ownerId).orElseThrow();
+        return profiles.saveAndFlush(CustomerProfile.individual(owner, "Synthetic", "Account Holder")).getId();
+    }
+
+    private UUID createWorkflow(UUID ownerId, String policyCode, UUID resourceId, String reasonCode) {
+        setActor(ownerId);
+        return workflows.create(new CreateWorkflowRequest(policyCode, resourceId, null, reasonCode, 60)).requestId();
+    }
+
+    private void insertVerifiedKycCase(UUID profileId, UUID ownerId) {
+        UUID caseId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO kyc_cases(id, customer_profile_id, applicant_user_id, status)
+                VALUES (?, ?, ?, 'APPROVED')
+                """, caseId, profileId, ownerId);
+        jdbc.update("""
+                INSERT INTO kyc_documents(id, case_id, document_type_code, version, storage_key,
+                    detected_mime_type, file_size_bytes, sha256_hex, status, uploaded_by_user_id)
+                VALUES (?, ?, 'PASSPORT', 1, ?, 'application/pdf', 32, ?, 'VERIFIED', ?)
+                """, documentId, caseId, documentId + ".bin", "a".repeat(64), ownerId);
+    }
+
+    private com.example.platform.ledger.domain.LedgerEntryRecord postFunding(UUID customerAccountId, String key) {
+        return journals.createAndPost(new JournalDraft(CURRENCY, "CUSTOMER_ACCOUNT", customerAccountId,
+                "ACCOUNT_FUNDING", List.of(
+                        new JournalLineDraft(offsetAccountId, LedgerLineSide.DEBIT,
+                                new BigDecimal("25.00"), "ACCOUNT_FUNDING"),
+                        new JournalLineDraft(controlAccountId, LedgerLineSide.CREDIT,
+                                new BigDecimal("25.00"), "ACCOUNT_FUNDING"))), key);
+    }
+
+    private BigDecimal readBalanceAsOwner(UUID accountId, UUID ownerId) {
+        setActor(ownerId);
+        return accounts.readBalance(accountId).amount();
+    }
+
+    private UUID findOrCreateLedgerAccount(String code, LedgerAccountType type, String nameEn, String nameAr) {
+        List<UUID> matches = jdbc.query("SELECT account_id FROM ledger_accounts WHERE account_code = ?",
+                (rs, row) -> rs.getObject(1, UUID.class), code);
+        if (!matches.isEmpty()) {
+            return matches.getFirst();
+        }
+        return ledgerAccounts.create(new CreateLedgerAccount(code, type, null, nameEn, nameAr)).accountId();
+    }
+
+    private UUID actor(Set<String> authorities) {
+        return IdentityAuthorizationTestSupport.installActor(users, roles, permissions, userDetails, authorities);
+    }
+
+    private void setActor(UUID userId) {
+        IdentityPrincipal principal = userDetails.loadPrincipalById(userId);
+        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                principal, null, principal.getAuthorities()));
+    }
+
+    private Authentication authenticationFor(UUID userId) {
+        IdentityPrincipal principal = userDetails.loadPrincipalById(userId);
+        return UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities());
+    }
+}

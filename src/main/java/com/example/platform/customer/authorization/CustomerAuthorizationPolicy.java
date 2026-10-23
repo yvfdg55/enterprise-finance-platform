@@ -4,6 +4,7 @@ import java.util.UUID;
 
 import com.example.platform.customer.persistence.CustomerProfileRepository;
 import com.example.platform.identity.authentication.IdentityPrincipal;
+import com.example.platform.privacy.authorization.PrivacyAuthorizationPolicy;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 
@@ -11,9 +12,11 @@ import org.springframework.stereotype.Component;
 public class CustomerAuthorizationPolicy {
 
     private final CustomerProfileRepository profileRepository;
+    private final PrivacyAuthorizationPolicy privacy;
 
-    public CustomerAuthorizationPolicy(CustomerProfileRepository profileRepository) {
+    public CustomerAuthorizationPolicy(CustomerProfileRepository profileRepository, PrivacyAuthorizationPolicy privacy) {
         this.profileRepository = profileRepository;
+        this.privacy = privacy;
     }
 
     public boolean mayCreate(Authentication authentication, UUID identityUserId) {
@@ -21,12 +24,13 @@ public class CustomerAuthorizationPolicy {
         return principal != null
                 && identityUserId != null
                 && principal.getUserId().equals(identityUserId)
-                && hasAuthority(authentication, "customer:create:own");
+                && hasAuthority(authentication, "customer:create:own")
+                && privacy.mayAccess(authentication, "CUSTOMER_PROFILE");
     }
 
     public boolean mayRead(Authentication authentication, UUID profileId) {
         IdentityPrincipal principal = principal(authentication);
-        if (principal == null || profileId == null) {
+        if (principal == null || profileId == null || !privacy.mayAccess(authentication, "CUSTOMER_PROFILE")) {
             return false;
         }
         if (hasAuthority(authentication, "customer:read:any")) {
@@ -38,7 +42,7 @@ public class CustomerAuthorizationPolicy {
 
     public boolean mayUpdate(Authentication authentication, UUID profileId) {
         IdentityPrincipal principal = principal(authentication);
-        if (principal == null || profileId == null) {
+        if (principal == null || profileId == null || !privacy.mayAccess(authentication, "CUSTOMER_PROFILE")) {
             return false;
         }
         if (hasAuthority(authentication, "customer:update:any")) {

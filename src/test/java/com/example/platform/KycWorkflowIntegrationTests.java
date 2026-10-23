@@ -60,11 +60,12 @@ class KycWorkflowIntegrationTests {
             "customer:create:own", "customer:read:own", "customer:update:own",
             "kyc:case:create:own", "kyc:case:read:own", "kyc:case:submit:own",
             "kyc:document:upload:own", "kyc:document:process:own", "kyc:documents:read:own",
-            "kyc:decision:approve");
+            "kyc:decision:approve", "privacy:data:access:confidential",
+            "privacy:data:access:highly_sensitive");
     private static final Set<String> REVIEWER_AUTHORITIES = Set.of(
             "kyc:case:read:any", "kyc:documents:read:any", "kyc:document:review",
             "kyc:decision:approve", "kyc:document:request", "kyc:review:read",
-            "kyc:verification:trigger");
+            "kyc:verification:trigger", "privacy:data:access:highly_sensitive");
     private static final byte[] VALID_PDF = "%PDF-1.7\nsynthetic-test-document\n%%EOF\n"
             .getBytes(StandardCharsets.ISO_8859_1);
 
@@ -88,7 +89,7 @@ class KycWorkflowIntegrationTests {
     @BeforeEach
     void prepare() throws Exception {
         clearKycTables();
-        jdbcTemplate.update("DELETE FROM customer_profiles");
+        clearUnreferencedCustomerProfiles();
         SecurityContextHolder.clearContext();
         ownerId = actor(OWNER_AUTHORITIES);
         owner = authenticationFor(ownerId);
@@ -100,7 +101,7 @@ class KycWorkflowIntegrationTests {
     @AfterEach
     void clean() {
         clearKycTables();
-        jdbcTemplate.update("DELETE FROM customer_profiles");
+        clearUnreferencedCustomerProfiles();
         SecurityContextHolder.clearContext();
     }
 
@@ -191,7 +192,7 @@ class KycWorkflowIntegrationTests {
         mockMvc.perform(post("/api/kyc/reviews/{id}/approve", reviewId)
                         .with(authentication(reviewer)).with(csrf()))
                 .andExpect(status().isForbidden());
-        UUID approverId = actor(Set.of("kyc:decision:approve"));
+        UUID approverId = actor(Set.of("kyc:decision:approve", "privacy:data:access:highly_sensitive"));
         Authentication approver = authenticationFor(approverId);
         mockMvc.perform(post("/api/kyc/reviews/{id}/approve", reviewId)
                         .with(authentication(approver)).with(csrf()))
@@ -229,7 +230,10 @@ class KycWorkflowIntegrationTests {
                         .with(authentication(owner)).with(csrf()))
                 .andExpect(status().isPayloadTooLarge())
                 .andExpect(jsonPath("$.code").value("KYC_FILE_TOO_LARGE"));
-        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM kyc_documents", Integer.class));
+        assertEquals(0, jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM kyc_documents d JOIN kyc_cases c ON c.id = d.case_id
+                WHERE NOT EXISTS (SELECT 1 FROM customer_accounts a WHERE a.customer_profile_id = c.customer_profile_id)
+                """, Integer.class));
     }
 
     @Test
@@ -239,7 +243,7 @@ class KycWorkflowIntegrationTests {
 
         UUID reviewerId = actor(REVIEWER_AUTHORITIES);
         Authentication reviewer = authenticationFor(reviewerId);
-        UUID approverId = actor(Set.of("kyc:decision:approve"));
+        UUID approverId = actor(Set.of("kyc:decision:approve", "privacy:data:access:highly_sensitive"));
         Authentication approver = authenticationFor(approverId);
         MvcResult recommendation = mockMvc.perform(post("/api/kyc/documents/{id}/review-recommendations", oldDocumentId)
                         .with(authentication(reviewer)).with(csrf())
@@ -407,15 +411,48 @@ class KycWorkflowIntegrationTests {
     }
 
     private void clearKycTables() {
-        List<String> keys = jdbcTemplate.query("SELECT storage_key FROM kyc_documents", (rs, row) -> rs.getString(1));
+        String unreferencedCase = """
+                SELECT c.id FROM kyc_cases c
+                WHERE NOT EXISTS (SELECT 1 FROM customer_accounts a WHERE a.customer_profile_id = c.customer_profile_id)
+                """;
+        List<String> keys = jdbcTemplate.query("""
+                SELECT d.storage_key FROM kyc_documents d
+                WHERE d.case_id IN (%s)
+                """.formatted(unreferencedCase), (rs, row) -> rs.getString(1));
         keys.forEach(storage::delete);
-        jdbcTemplate.update("DELETE FROM kyc_audit_events");
-        jdbcTemplate.update("DELETE FROM kyc_document_rule_results");
-        jdbcTemplate.update("DELETE FROM kyc_document_extraction_results");
-        jdbcTemplate.update("DELETE FROM kyc_identity_verification_results");
-        jdbcTemplate.update("DELETE FROM kyc_document_reviews");
-        jdbcTemplate.update("DELETE FROM kyc_document_requests");
-        jdbcTemplate.update("DELETE FROM kyc_documents");
-        jdbcTemplate.update("DELETE FROM kyc_cases");
+        jdbcTemplate.update("DELETE FROM kyc_audit_events WHERE case_id IN (" + unreferencedCase + ")");
+        jdbcTemplate.update("""
+                DELETE FROM kyc_document_rule_results WHERE document_id IN (
+                    SELECT d.id FROM kyc_documents d WHERE d.case_id IN (%s))
+                """.formatted(unreferencedCase));
+        jdbcTemplate.update("""
+                DELETE FROM kyc_document_extraction_results WHERE document_id IN (
+                    SELECT d.id FROM kyc_documents d WHERE d.case_id IN (%s))
+                """.formatted(unreferencedCase));
+        jdbcTemplate.update("""
+                DELETE FROM kyc_identity_verification_results WHERE case_id IN (%s)
+                """.formatted(unreferencedCase));
+        jdbcTemplate.update("""
+                DELETE FROM kyc_document_reviews WHERE document_id IN (
+                    SELECT d.id FROM kyc_documents d WHERE d.case_id IN (%s))
+                """.formatted(unreferencedCase));
+        jdbcTemplate.update("DELETE FROM kyc_document_requests WHERE case_id IN (" + unreferencedCase + ")");
+        jdbcTemplate.update("DELETE FROM kyc_documents WHERE case_id IN (" + unreferencedCase + ")");
+        jdbcTemplate.update("DELETE FROM kyc_cases WHERE id IN (" + unreferencedCase + ")");
+    }
+
+    private void clearUnreferencedCustomerProfiles() {
+        jdbcTemplate.update("""
+                DELETE FROM individual_customer_details WHERE customer_profile_id NOT IN (
+                    SELECT customer_profile_id FROM customer_accounts)
+                """);
+        jdbcTemplate.update("""
+                DELETE FROM company_customer_details WHERE customer_profile_id NOT IN (
+                    SELECT customer_profile_id FROM customer_accounts)
+                """);
+        jdbcTemplate.update("""
+                DELETE FROM customer_profiles WHERE id NOT IN (
+                    SELECT customer_profile_id FROM customer_accounts)
+                """);
     }
 }
