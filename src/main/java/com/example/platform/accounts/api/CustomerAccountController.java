@@ -85,6 +85,27 @@ public class CustomerAccountController {
                 request.approvedWorkflowRequestId(), request.reasonCode()));
     }
 
+    @PostMapping("/{accountId}/dormant")
+    public CustomerAccountResponse dormant(@PathVariable UUID accountId,
+            @Valid @RequestBody CustomerAccountActionRequest request) {
+        return CustomerAccountResponse.from(accounts.markDormant(accountId,
+                request.approvedWorkflowRequestId(), request.reasonCode()));
+    }
+
+    @PostMapping("/{accountId}/block")
+    public CustomerAccountResponse block(@PathVariable UUID accountId,
+            @Valid @RequestBody CustomerAccountActionRequest request) {
+        return CustomerAccountResponse.from(accounts.block(accountId,
+                request.approvedWorkflowRequestId(), request.reasonCode()));
+    }
+
+    @PostMapping("/{accountId}/unblock")
+    public CustomerAccountResponse unblock(@PathVariable UUID accountId,
+            @Valid @RequestBody CustomerAccountActionRequest request) {
+        return CustomerAccountResponse.from(accounts.unblock(accountId,
+                request.approvedWorkflowRequestId(), request.reasonCode()));
+    }
+
     @PostMapping("/{accountId}/close")
     public CustomerAccountResponse close(@PathVariable UUID accountId,
             @Valid @RequestBody CustomerAccountActionRequest request) {

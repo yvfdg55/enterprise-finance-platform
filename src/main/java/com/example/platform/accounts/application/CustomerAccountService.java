@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -247,22 +248,43 @@ public class CustomerAccountService {
     @Transactional
     public CustomerAccountRecord activate(UUID accountId, UUID workflowRequestId, String reasonCode) {
         return transition(accountId, workflowRequestId, reasonCode, "accounts:activate",
-                CustomerAccountStatus.PENDING_ACTIVATION, CustomerAccountStatus.ACTIVE,
+                Set.of(CustomerAccountStatus.PENDING_ACTIVATION), CustomerAccountStatus.ACTIVE,
                 "ACCOUNT_ACTIVATE", "ACTIVATE", false);
     }
 
     @Transactional
     public CustomerAccountRecord freeze(UUID accountId, UUID workflowRequestId, String reasonCode) {
         return transition(accountId, workflowRequestId, reasonCode, "accounts:freeze",
-                CustomerAccountStatus.ACTIVE, CustomerAccountStatus.FROZEN,
+                Set.of(CustomerAccountStatus.ACTIVE), CustomerAccountStatus.FROZEN,
                 "ACCOUNT_FREEZE", "FREEZE", false);
     }
 
     @Transactional
     public CustomerAccountRecord reactivate(UUID accountId, UUID workflowRequestId, String reasonCode) {
         return transition(accountId, workflowRequestId, reasonCode, "accounts:reactivate",
-                CustomerAccountStatus.FROZEN, CustomerAccountStatus.ACTIVE,
+                Set.of(CustomerAccountStatus.FROZEN, CustomerAccountStatus.DORMANT), CustomerAccountStatus.ACTIVE,
                 "ACCOUNT_REACTIVATE", "REACTIVATE", false);
+    }
+
+    @Transactional
+    public CustomerAccountRecord markDormant(UUID accountId, UUID workflowRequestId, String reasonCode) {
+        return transition(accountId, workflowRequestId, reasonCode, "accounts:dormant",
+                Set.of(CustomerAccountStatus.ACTIVE), CustomerAccountStatus.DORMANT,
+                "ACCOUNT_DORMANT", "DORMANT", false);
+    }
+
+    @Transactional
+    public CustomerAccountRecord block(UUID accountId, UUID workflowRequestId, String reasonCode) {
+        return transition(accountId, workflowRequestId, reasonCode, "accounts:block",
+                Set.of(CustomerAccountStatus.ACTIVE, CustomerAccountStatus.FROZEN, CustomerAccountStatus.DORMANT),
+                CustomerAccountStatus.BLOCKED, "ACCOUNT_BLOCK", "BLOCK", true);
+    }
+
+    @Transactional
+    public CustomerAccountRecord unblock(UUID accountId, UUID workflowRequestId, String reasonCode) {
+        return transition(accountId, workflowRequestId, reasonCode, "accounts:unblock",
+                Set.of(CustomerAccountStatus.BLOCKED), CustomerAccountStatus.ACTIVE,
+                "ACCOUNT_UNBLOCK", "UNBLOCK", true);
     }
 
     @Transactional
@@ -291,12 +313,12 @@ public class CustomerAccountService {
     }
 
     private CustomerAccountRecord transition(UUID accountId, UUID workflowRequestId, String reasonCode,
-            String authority, CustomerAccountStatus expected, CustomerAccountStatus next,
+            String authority, Set<CustomerAccountStatus> expected, CustomerAccountStatus next,
             String requestType, String actionType, boolean requireBalanceClassification) {
         UUID actorId = requireActor(authority, requireBalanceClassification);
         validateReason(reasonCode);
         CustomerAccountRecord current = requireAccount(accountId, true);
-        if (current.status() != expected) {
+        if (!expected.contains(current.status())) {
             throw conflict("CUSTOMER_ACCOUNT_STATE_INVALID", "error.accounts.state_invalid");
         }
         if (!workflows.isApprovedForResource(workflowRequestId, requestType, "CUSTOMER_ACCOUNT", accountId)) {

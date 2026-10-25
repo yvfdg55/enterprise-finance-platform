@@ -4,5 +4,7 @@ public enum CustomerAccountStatus {
     PENDING_ACTIVATION,
     ACTIVE,
     FROZEN,
+    DORMANT,
+    BLOCKED,
     CLOSED
 }
