@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -27,6 +28,7 @@ import com.example.platform.customer.application.CustomerAccountEligibilityQuery
 import com.example.platform.customer.domain.CustomerType;
 import com.example.platform.identity.authentication.IdentityPrincipal;
 import com.example.platform.identity.domain.IdentityUserStatus;
+import com.example.platform.interest.persistence.InterestRateRepository;
 import com.example.platform.kyc.application.KycAccountEligibilityQuery;
 import com.example.platform.ledger.application.LedgerAccountPostingQueryService;
 import com.example.platform.privacy.authorization.PrivacyAuthorizationPolicy;
@@ -54,6 +56,7 @@ public class CustomerAccountService {
     private final PrivacyAuthorizationPolicy privacy;
     private final LedgerAccountPostingQueryService ledger;
     private final AuditEventService auditEvents;
+    private final InterestRateRepository interestRates;
 
     public CustomerAccountService(
             CustomerAccountRepository accounts,
@@ -65,7 +68,7 @@ public class CustomerAccountService {
             WorkflowService workflows,
             PrivacyAuthorizationPolicy privacy,
             LedgerAccountPostingQueryService ledger,
-            AuditEventService auditEvents) {
+            AuditEventService auditEvents, InterestRateRepository interestRates) {
         this.accounts = accounts;
         this.bankBranches = bankBranches;
         this.productCatalog = productCatalog;
@@ -76,6 +79,7 @@ public class CustomerAccountService {
         this.privacy = privacy;
         this.ledger = ledger;
         this.auditEvents = auditEvents;
+        this.interestRates = interestRates;
     }
 
     @Transactional
@@ -136,6 +140,7 @@ public class CustomerAccountService {
             accounts.insertAccount(record);
             accounts.insertProductSnapshot(snapshot(accountId, product, currencyCode, holder.customerType(), actorId, now));
             accounts.insertProductChannelLimitSnapshots(accountId, productId, actorId, now);
+            captureInterestRateSnapshot(accountId, productId, currencyCode, actorId, now);
         } catch (DataIntegrityViolationException exception) {
             throw conflict("CUSTOMER_ACCOUNT_OPEN_CONFLICT", "error.accounts.open_conflict");
         }
@@ -188,6 +193,7 @@ public class CustomerAccountService {
         }
         accounts.insertProductSnapshot(snapshot(accountId, product, current.baseCurrency(), current.accountType(), actorId,
                 Instant.now()));
+        captureInterestRateSnapshot(accountId, productId, current.baseCurrency(), actorId, Instant.now());
         if (accounts.assignProduct(accountId, productId) != 1) {
             throw conflict("CUSTOMER_ACCOUNT_PRODUCT_LINK_CONFLICT", "error.accounts.product_link_conflict");
         }
@@ -205,6 +211,12 @@ public class CustomerAccountService {
                 product.minimumBalance(), product.maximumBalance(), product.dailyCreditLimit(), product.dailyDebitLimit(), product.dailyTransactionCountLimit(),
                 product.monthlyCreditLimit(), product.monthlyDebitLimit(), product.monthlyTransactionCountLimit(),
                 currencyCode, customerType, capturedAt, actorId);
+    }
+
+    private void captureInterestRateSnapshot(UUID accountId, UUID productId, String currencyCode,
+            UUID actorId, Instant capturedAt) {
+        interestRates.findApplicable(productId, currencyCode, capturedAt.atZone(ZoneId.of("Africa/Cairo")).toLocalDate())
+                .ifPresent(rate -> interestRates.insertSnapshot(accountId, productId, currencyCode, rate, actorId, capturedAt));
     }
 
     @Transactional(readOnly = true)

@@ -75,6 +75,18 @@ public class LedgerAccountPostingQueryService {
     }
 
     @Transactional(readOnly = true)
+    public BigDecimal customerAccountSubledgerBalanceAt(UUID accountId, String currencyCode, Instant atExclusive) {
+        BigDecimal balance = jdbc.queryForObject("""
+                SELECT COALESCE(SUM(CASE WHEN m.side = 'CREDIT' THEN m.amount ELSE -m.amount END), 0)
+                FROM customer_account_ledger_movements m
+                JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
+                WHERE m.account_id = ? AND m.currency_code = ?
+                  AND e.status IN ('POSTED', 'REVERSED') AND e.posted_at < ?
+                """, BigDecimal.class, accountId, currencyCode, java.sql.Timestamp.from(atExclusive));
+        return balance == null ? BigDecimal.ZERO : balance;
+    }
+
+    @Transactional(readOnly = true)
     public BigDecimal customerAccountDailyPostedAmount(UUID accountId, String currencyCode,
             LedgerLineSide side, Instant fromInclusive, Instant toExclusive) {
         BigDecimal amount = jdbc.queryForObject("""
