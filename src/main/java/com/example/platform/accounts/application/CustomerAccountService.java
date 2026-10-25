@@ -29,6 +29,7 @@ import com.example.platform.customer.domain.CustomerType;
 import com.example.platform.identity.authentication.IdentityPrincipal;
 import com.example.platform.identity.domain.IdentityUserStatus;
 import com.example.platform.interest.persistence.InterestRateRepository;
+import com.example.platform.fee.persistence.FeeRepository;
 import com.example.platform.kyc.application.KycAccountEligibilityQuery;
 import com.example.platform.ledger.application.LedgerAccountPostingQueryService;
 import com.example.platform.privacy.authorization.PrivacyAuthorizationPolicy;
@@ -57,6 +58,7 @@ public class CustomerAccountService {
     private final LedgerAccountPostingQueryService ledger;
     private final AuditEventService auditEvents;
     private final InterestRateRepository interestRates;
+    private final FeeRepository feeCatalog;
 
     public CustomerAccountService(
             CustomerAccountRepository accounts,
@@ -68,7 +70,7 @@ public class CustomerAccountService {
             WorkflowService workflows,
             PrivacyAuthorizationPolicy privacy,
             LedgerAccountPostingQueryService ledger,
-            AuditEventService auditEvents, InterestRateRepository interestRates) {
+            AuditEventService auditEvents, InterestRateRepository interestRates, FeeRepository feeCatalog) {
         this.accounts = accounts;
         this.bankBranches = bankBranches;
         this.productCatalog = productCatalog;
@@ -80,6 +82,7 @@ public class CustomerAccountService {
         this.ledger = ledger;
         this.auditEvents = auditEvents;
         this.interestRates = interestRates;
+        this.feeCatalog = feeCatalog;
     }
 
     @Transactional
@@ -141,6 +144,7 @@ public class CustomerAccountService {
             accounts.insertProductSnapshot(snapshot(accountId, product, currencyCode, holder.customerType(), actorId, now));
             accounts.insertProductChannelLimitSnapshots(accountId, productId, actorId, now);
             captureInterestRateSnapshot(accountId, productId, currencyCode, actorId, now);
+            feeCatalog.snapshotAccount(accountId, productId, actorId, now);
         } catch (DataIntegrityViolationException exception) {
             throw conflict("CUSTOMER_ACCOUNT_OPEN_CONFLICT", "error.accounts.open_conflict");
         }
@@ -194,6 +198,7 @@ public class CustomerAccountService {
         accounts.insertProductSnapshot(snapshot(accountId, product, current.baseCurrency(), current.accountType(), actorId,
                 Instant.now()));
         captureInterestRateSnapshot(accountId, productId, current.baseCurrency(), actorId, Instant.now());
+        feeCatalog.snapshotAccount(accountId, productId, actorId, Instant.now());
         if (accounts.assignProduct(accountId, productId) != 1) {
             throw conflict("CUSTOMER_ACCOUNT_PRODUCT_LINK_CONFLICT", "error.accounts.product_link_conflict");
         }
