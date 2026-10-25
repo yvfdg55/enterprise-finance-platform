@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -223,6 +225,34 @@ public class CustomerAccountBalanceService implements CustomerAccountBalanceHold
         Instant now = Instant.now();
         expireDue(account, now);
         CustomerAccountBalanceSnapshot snapshot = calculate(account, now);
+        accounts.findProductSnapshot(accountId).ifPresent(product -> {
+            if (product.maximumBalance() != null
+                    && snapshot.accountingBalance().compareTo(product.maximumBalance()) > 0) {
+                throw conflict("BALANCE_PRODUCT_MAXIMUM_EXCEEDED", "error.balance.product_maximum_exceeded");
+            }
+            if (product.minimumBalance() != null
+                    && snapshot.accountingBalance().compareTo(product.minimumBalance()) < 0) {
+                throw conflict("BALANCE_PRODUCT_MINIMUM_NOT_MET", "error.balance.product_minimum_not_met");
+            }
+            Instant dayStart = LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toInstant();
+            Instant dayEnd = dayStart.plusSeconds(86_400);
+            if (product.dailyCreditLimit() != null
+                    && ledger.customerAccountDailyPostedAmount(accountId, account.baseCurrency(), LedgerLineSide.CREDIT,
+                            dayStart, dayEnd).compareTo(product.dailyCreditLimit()) > 0) {
+                throw conflict("BALANCE_DAILY_CREDIT_LIMIT_EXCEEDED", "error.balance.daily_credit_limit_exceeded");
+            }
+            if (product.dailyDebitLimit() != null
+                    && ledger.customerAccountDailyPostedAmount(accountId, account.baseCurrency(), LedgerLineSide.DEBIT,
+                            dayStart, dayEnd).compareTo(product.dailyDebitLimit()) > 0) {
+                throw conflict("BALANCE_DAILY_DEBIT_LIMIT_EXCEEDED", "error.balance.daily_debit_limit_exceeded");
+            }
+            if (product.dailyTransactionCountLimit() != null
+                    && ledger.customerAccountDailyPostedTransactionCount(accountId, account.baseCurrency(),
+                            dayStart, dayEnd) > product.dailyTransactionCountLimit()) {
+                throw conflict("BALANCE_DAILY_TRANSACTION_COUNT_LIMIT_EXCEEDED",
+                        "error.balance.daily_transaction_count_limit_exceeded");
+            }
+        });
         if (snapshot.availableBalance().signum() < 0) {
             throw conflict("BALANCE_POSTING_EXCEEDS_AVAILABLE", "error.balance.posting_exceeds_available");
         }

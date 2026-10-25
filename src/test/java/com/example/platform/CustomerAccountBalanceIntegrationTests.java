@@ -96,6 +96,7 @@ class CustomerAccountBalanceIntegrationTests {
     private UUID posterId;
     private UUID controlAccountId;
     private UUID offsetAccountId;
+    private UUID defaultProductId;
 
     @BeforeEach
     void prepareFixtures() {
@@ -111,6 +112,7 @@ class CustomerAccountBalanceIntegrationTests {
         posterId = actor(PLATFORM_AUTHORITIES);
         setActor(posterId);
         currencies.configure(CURRENCY, 2, RoundingMode.HALF_UP);
+        defaultProductId = createActiveProduct(posterId, "TEST_BALANCE_" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
         controlAccountId = findOrCreateLedgerAccount(CONTROL_ACCOUNT_CODE, LedgerAccountType.LIABILITY,
                 "Synthetic customer balance control", "حساب تحكم أرصدة العملاء الاصطناعية");
         offsetAccountId = findOrCreateLedgerAccount(OFFSET_ACCOUNT_CODE, LedgerAccountType.ASSET,
@@ -377,7 +379,7 @@ class CustomerAccountBalanceIntegrationTests {
         setActor(approverId);
         workflows.approve(openRequest, "OPEN_APPROVED");
         setActor(ownerId);
-        CustomerAccountRecord account = accounts.open(profileId, CURRENCY, openRequest, "ACCOUNT_OPEN");
+        CustomerAccountRecord account = accounts.open(profileId, defaultProductId, CURRENCY, openRequest, "ACCOUNT_OPEN");
         UUID activationRequest = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_ACTIVATE",
                 account.accountId(), "ACCOUNT_ACTIVATE");
         setActor(approverId);
@@ -394,6 +396,20 @@ class CustomerAccountBalanceIntegrationTests {
     private UUID createIndividualProfile(UUID ownerId) {
         IdentityUser owner = users.findById(ownerId).orElseThrow();
         return profiles.saveAndFlush(CustomerProfile.individual(owner, "Synthetic", "Balance Holder")).getId();
+    }
+
+    private UUID createActiveProduct(UUID actorId, String code) {
+        UUID productId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO account_products(
+                    product_id, product_code, product_type, name_en, name_ar, status,
+                    created_by_user_id, created_at, updated_at)
+                VALUES (?, ?, 'CURRENT_ACCOUNT', 'Balance product', 'منتج أرصدة', 'DRAFT', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, productId, code, actorId);
+        jdbc.update("INSERT INTO account_product_currencies(product_id, currency_code) VALUES (?, ?)",
+                productId, CURRENCY);
+        jdbc.update("UPDATE account_products SET status = 'ACTIVE' WHERE product_id = ?", productId);
+        return productId;
     }
 
     private UUID createWorkflow(UUID ownerId, String policyCode, UUID resourceId, String reasonCode) {

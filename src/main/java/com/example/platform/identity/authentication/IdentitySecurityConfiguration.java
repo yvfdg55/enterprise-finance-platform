@@ -47,6 +47,7 @@ public class IdentitySecurityConfiguration {
                         .requestMatchers(HttpMethod.PATCH, "/api/identity/users/*/status")
                                 .hasAuthority("identity:users:status:manage")
                         .requestMatchers("/api/audit/**").hasAuthority("audit:events:read")
+                        .requestMatchers("/api/admin/account-products/**").authenticated()
                         .requestMatchers("/api/workflows/**").authenticated()
                         .requestMatchers("/api/privacy/**").authenticated()
                         .requestMatchers("/api/accounts/**").authenticated()

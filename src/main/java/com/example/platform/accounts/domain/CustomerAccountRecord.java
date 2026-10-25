@@ -11,6 +11,7 @@ public record CustomerAccountRecord(
         UUID customerProfileId,
         UUID ownerIdentityUserId,
         CustomerType accountType,
+        UUID productId,
         String baseCurrency,
         UUID ledgerControlAccountId,
         CustomerAccountStatus status,

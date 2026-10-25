@@ -37,7 +37,7 @@ public class CustomerAccountController {
     @PostMapping
     public ResponseEntity<CustomerAccountOpeningResponse> open(
             @Valid @RequestBody OpenCustomerAccountRequest request) {
-        var account = accounts.open(request.customerProfileId(), request.baseCurrency(),
+        var account = accounts.open(request.customerProfileId(), request.productId(), request.baseCurrency(),
                 request.approvedWorkflowRequestId(), request.reasonCode());
         return ResponseEntity.status(HttpStatus.CREATED).body(new CustomerAccountOpeningResponse(
                 CustomerAccountResponse.from(account), request.approvedWorkflowRequestId()));

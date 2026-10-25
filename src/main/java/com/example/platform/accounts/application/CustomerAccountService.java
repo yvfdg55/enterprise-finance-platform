@@ -11,12 +11,17 @@ import com.example.platform.accounts.domain.CustomerAccountException;
 import com.example.platform.accounts.domain.CustomerAccountLedgerMappingRecord;
 import com.example.platform.accounts.domain.CustomerAccountRecord;
 import com.example.platform.accounts.domain.CustomerAccountStatus;
+import com.example.platform.accounts.product.domain.AccountProductRecord;
+import com.example.platform.accounts.product.domain.AccountProductStatus;
+import com.example.platform.accounts.product.domain.CustomerAccountProductSnapshot;
+import com.example.platform.accounts.product.persistence.AccountProductRepository;
 import com.example.platform.accounts.persistence.CustomerAccountRepository;
 import com.example.platform.audit.application.AuditEventService;
 import com.example.platform.audit.domain.AuditEventDraft;
 import com.example.platform.audit.domain.AuditOutcome;
 import com.example.platform.customer.application.CustomerAccountHolderEligibility;
 import com.example.platform.customer.application.CustomerAccountEligibilityQuery;
+import com.example.platform.customer.domain.CustomerType;
 import com.example.platform.identity.authentication.IdentityPrincipal;
 import com.example.platform.identity.domain.IdentityUserStatus;
 import com.example.platform.kyc.application.KycAccountEligibilityQuery;
@@ -37,6 +42,7 @@ public class CustomerAccountService {
     private static final Pattern CURRENCY = Pattern.compile("[A-Z]{3}");
     private static final Pattern REASON = Pattern.compile("[A-Z][A-Z0-9_-]{0,63}");
     private final CustomerAccountRepository accounts;
+    private final AccountProductRepository productCatalog;
     private final CustomerAccountBalanceHoldQuery balanceHolds;
     private final CustomerAccountEligibilityQuery customerEligibility;
     private final KycAccountEligibilityQuery kycEligibility;
@@ -47,6 +53,7 @@ public class CustomerAccountService {
 
     public CustomerAccountService(
             CustomerAccountRepository accounts,
+            AccountProductRepository productCatalog,
             CustomerAccountBalanceHoldQuery balanceHolds,
             CustomerAccountEligibilityQuery customerEligibility,
             KycAccountEligibilityQuery kycEligibility,
@@ -55,6 +62,7 @@ public class CustomerAccountService {
             LedgerAccountPostingQueryService ledger,
             AuditEventService auditEvents) {
         this.accounts = accounts;
+        this.productCatalog = productCatalog;
         this.balanceHolds = balanceHolds;
         this.customerEligibility = customerEligibility;
         this.kycEligibility = kycEligibility;
@@ -65,18 +73,32 @@ public class CustomerAccountService {
     }
 
     @Transactional
-    public CustomerAccountRecord open(UUID customerProfileId, String currencyCode,
+    public CustomerAccountRecord open(UUID customerProfileId, UUID productId, String currencyCode,
             UUID approvedWorkflowRequestId, String reasonCode) {
         UUID actorId = requireActor("accounts:open", false);
         validateReason(reasonCode);
-        if (customerProfileId == null || approvedWorkflowRequestId == null || currencyCode == null
+        if (customerProfileId == null || productId == null || approvedWorkflowRequestId == null || currencyCode == null
                 || !CURRENCY.matcher(currencyCode).matches()) {
             throw badRequest("CUSTOMER_ACCOUNT_REQUEST_INVALID", "error.accounts.request_invalid");
+        }
+        AccountProductRecord product = productCatalog.find(productId, true).orElseThrow(() ->
+                notFound("ACCOUNT_PRODUCT_NOT_FOUND", "error.accounts.product_not_found"));
+        if (product.status() != AccountProductStatus.ACTIVE) {
+            throw conflict("CUSTOMER_ACCOUNT_PRODUCT_NOT_ACTIVE", "error.accounts.product_not_active");
+        }
+        if (!product.supportedCurrencies().contains(currencyCode)) {
+            throw conflict("CUSTOMER_ACCOUNT_PRODUCT_CURRENCY_MISMATCH",
+                    "error.accounts.product_currency_mismatch");
         }
         CustomerAccountHolderEligibility holder = customerEligibility.findHolder(customerProfileId)
                 .orElseThrow(() -> notFound("CUSTOMER_ACCOUNT_CUSTOMER_NOT_FOUND", "error.accounts.customer_not_found"));
         if (holder.identityStatus() != IdentityUserStatus.ACTIVE) {
             throw conflict("CUSTOMER_ACCOUNT_IDENTITY_INACTIVE", "error.accounts.identity_inactive");
+        }
+        if (!product.eligibleCustomerTypes().isEmpty()
+                && !product.eligibleCustomerTypes().contains(holder.customerType())) {
+            throw conflict("CUSTOMER_ACCOUNT_PRODUCT_CUSTOMER_TYPE_MISMATCH",
+                    "error.accounts.product_customer_type_mismatch");
         }
         if (!workflows.isApprovedForResource(approvedWorkflowRequestId,
                 "ACCOUNT_OPEN", "CUSTOMER_PROFILE", customerProfileId)) {
@@ -88,11 +110,12 @@ public class CustomerAccountService {
         UUID accountId = UUID.randomUUID();
         Instant now = Instant.now();
         CustomerAccountRecord record = new CustomerAccountRecord(accountId, accounts.nextAccountNumber(),
-                customerProfileId, holder.identityUserId(), holder.customerType(), currencyCode,
+                customerProfileId, holder.identityUserId(), holder.customerType(), productId, currencyCode,
                 mapping.ledgerControlAccountId(), CustomerAccountStatus.PENDING_ACTIVATION,
                 approvedWorkflowRequestId, approvedWorkflowRequestId, actorId, now, now);
         try {
             accounts.insertAccount(record);
+            accounts.insertProductSnapshot(snapshot(accountId, product, currencyCode, holder.customerType(), actorId, now));
         } catch (DataIntegrityViolationException exception) {
             throw conflict("CUSTOMER_ACCOUNT_OPEN_CONFLICT", "error.accounts.open_conflict");
         }
@@ -101,6 +124,43 @@ public class CustomerAccountService {
                 null, CustomerAccountStatus.PENDING_ACTIVATION.name(), AuditOutcome.SUCCESS,
                 reasonCode, "ACCOUNT_OPENED_PENDING"));
         return record;
+    }
+
+    @Transactional
+    public CustomerAccountRecord linkProduct(UUID accountId, UUID productId, String reasonCode) {
+        UUID actorId = requireActor("accounts:product:assign", false);
+        validateReason(reasonCode);
+        CustomerAccountRecord current = requireAccount(accountId, true);
+        if (current.productId() != null || current.status() != CustomerAccountStatus.PENDING_ACTIVATION) {
+            throw conflict("CUSTOMER_ACCOUNT_PRODUCT_LINK_INVALID", "error.accounts.product_link_invalid");
+        }
+        AccountProductRecord product = productCatalog.find(productId, true).orElseThrow(() ->
+                notFound("ACCOUNT_PRODUCT_NOT_FOUND", "error.accounts.product_not_found"));
+        if (product.status() != AccountProductStatus.ACTIVE) {
+            throw conflict("CUSTOMER_ACCOUNT_PRODUCT_NOT_ACTIVE", "error.accounts.product_not_active");
+        }
+        if (!product.supportedCurrencies().contains(current.baseCurrency())) {
+            throw conflict("CUSTOMER_ACCOUNT_PRODUCT_CURRENCY_MISMATCH",
+                    "error.accounts.product_currency_mismatch");
+        }
+        accounts.insertProductSnapshot(snapshot(accountId, product, current.baseCurrency(), current.accountType(), actorId,
+                Instant.now()));
+        if (accounts.assignProduct(accountId, productId) != 1) {
+            throw conflict("CUSTOMER_ACCOUNT_PRODUCT_LINK_CONFLICT", "error.accounts.product_link_conflict");
+        }
+        auditEvents.record(AuditEventDraft.user(actorId, "ACCOUNT.PRODUCT_LINKED", "ACCOUNTS", productId,
+                "CUSTOMER_ACCOUNT", accountId, productId, null, "LINKED", AuditOutcome.SUCCESS,
+                reasonCode, "ACCOUNT_PRODUCT_LINKED"));
+        return accounts.findAccount(accountId, false).orElseThrow(() ->
+                notFound("CUSTOMER_ACCOUNT_NOT_FOUND", "error.accounts.account_not_found"));
+    }
+
+    private CustomerAccountProductSnapshot snapshot(UUID accountId, AccountProductRecord product,
+            String currencyCode, CustomerType customerType, UUID actorId, Instant capturedAt) {
+        return new CustomerAccountProductSnapshot(UUID.randomUUID(), accountId, product.productId(), product.productCode(),
+                product.productType(), product.nameEn(), product.nameAr(), product.descriptionEn(), product.descriptionAr(),
+                product.minimumBalance(), product.maximumBalance(), product.dailyCreditLimit(), product.dailyDebitLimit(), product.dailyTransactionCountLimit(),
+                currencyCode, customerType, capturedAt, actorId);
     }
 
     @Transactional(readOnly = true)

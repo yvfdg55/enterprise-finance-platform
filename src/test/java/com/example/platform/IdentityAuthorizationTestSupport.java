@@ -94,6 +94,7 @@ final class IdentityAuthorizationTestSupport {
                   AND NOT EXISTS (SELECT 1 FROM ledger_currency_policies t WHERE t.configured_by_user_id = u.id)
                   AND NOT EXISTS (SELECT 1 FROM ledger_accounts t WHERE t.created_by_user_id = u.id)
                   AND NOT EXISTS (SELECT 1 FROM transaction_engine_operations t WHERE t.created_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM account_products t WHERE t.created_by_user_id = u.id)
                 """);
         jdbc.update("DELETE FROM identity_roles r WHERE NOT EXISTS "
                 + "(SELECT 1 FROM identity_user_roles ur WHERE ur.role_id = r.id)");

@@ -14,8 +14,10 @@ import com.example.platform.accounts.domain.CustomerAccountLedgerMappingRecord;
 import com.example.platform.accounts.domain.CustomerAccountLedgerMovementRecord;
 import com.example.platform.accounts.domain.CustomerAccountRecord;
 import com.example.platform.accounts.domain.CustomerAccountStatus;
-import com.example.platform.accounts.domain.CustomerAccountStatementEntry;
+import com.example.platform.accounts.product.domain.CustomerAccountProductSnapshot;
+import com.example.platform.accounts.product.domain.AccountProductType;
 import com.example.platform.customer.domain.CustomerType;
+import com.example.platform.accounts.domain.CustomerAccountStatementEntry;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -55,19 +57,51 @@ public class CustomerAccountRepository {
     public void insertAccount(CustomerAccountRecord account) {
         jdbc.update("""
                 INSERT INTO customer_accounts(account_id, account_number, customer_profile_id, account_type,
-                    base_currency, ledger_control_account_id, status, open_workflow_request_id,
+                    product_id, base_currency, ledger_control_account_id, status, open_workflow_request_id,
                     last_workflow_request_id, created_by_user_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, account.accountId(), account.accountNumber(), account.customerProfileId(),
-                account.accountType().name(), account.baseCurrency(), account.ledgerControlAccountId(),
+                account.accountType().name(), account.productId(), account.baseCurrency(), account.ledgerControlAccountId(),
                 account.status().name(), account.openWorkflowRequestId(), account.lastWorkflowRequestId(),
                 account.createdByUserId(), Timestamp.from(account.createdAt()), Timestamp.from(account.updatedAt()));
+    }
+
+    public void insertProductSnapshot(CustomerAccountProductSnapshot snapshot) {
+        jdbc.update("""
+                INSERT INTO customer_account_product_snapshots(
+                    snapshot_id, account_id, product_id, product_code, product_type,
+                    name_en, name_ar, description_en, description_ar, minimum_balance,
+                    maximum_balance, daily_credit_limit, daily_debit_limit, daily_transaction_count_limit, currency_code, customer_type, captured_at, captured_by_user_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, snapshot.snapshotId(), snapshot.accountId(), snapshot.productId(), snapshot.productCode(),
+                snapshot.productType().name(), snapshot.nameEn(), snapshot.nameAr(), snapshot.descriptionEn(),
+                snapshot.descriptionAr(), snapshot.minimumBalance(), snapshot.maximumBalance(), snapshot.dailyCreditLimit(),
+                snapshot.dailyDebitLimit(), snapshot.dailyTransactionCountLimit(), snapshot.currencyCode(), snapshot.customerType().name(),
+                Timestamp.from(snapshot.capturedAt()), snapshot.capturedByUserId());
+    }
+
+    public Optional<CustomerAccountProductSnapshot> findProductSnapshot(UUID accountId) {
+        return jdbc.query("""
+                SELECT snapshot_id, account_id, product_id, product_code, product_type,
+                       name_en, name_ar, description_en, description_ar, minimum_balance,
+                       maximum_balance, daily_credit_limit, daily_debit_limit, daily_transaction_count_limit, currency_code, customer_type, captured_at, captured_by_user_id
+                FROM customer_account_product_snapshots
+                WHERE account_id = ?
+                """, (rs, row) -> new CustomerAccountProductSnapshot(
+                        rs.getObject("snapshot_id", UUID.class), rs.getObject("account_id", UUID.class),
+                        rs.getObject("product_id", UUID.class), rs.getString("product_code"),
+                        AccountProductType.valueOf(rs.getString("product_type")), rs.getString("name_en"),
+                        rs.getString("name_ar"), rs.getString("description_en"), rs.getString("description_ar"),
+                        rs.getBigDecimal("minimum_balance"), rs.getBigDecimal("maximum_balance"), rs.getBigDecimal("daily_credit_limit"),
+                        rs.getBigDecimal("daily_debit_limit"), rs.getObject("daily_transaction_count_limit", Integer.class), rs.getString("currency_code"), CustomerType.valueOf(rs.getString("customer_type")),
+                        rs.getTimestamp("captured_at").toInstant(),
+                        rs.getObject("captured_by_user_id", UUID.class)), accountId).stream().findFirst();
     }
 
     public Optional<CustomerAccountRecord> findAccount(UUID accountId, boolean lock) {
         String sql = """
                 SELECT a.account_id, a.account_number, a.customer_profile_id, p.identity_user_id AS owner_identity_user_id,
-                       a.account_type, a.base_currency, a.ledger_control_account_id, a.status,
+                       a.account_type, a.product_id, a.base_currency, a.ledger_control_account_id, a.status,
                        a.open_workflow_request_id, a.last_workflow_request_id, a.created_by_user_id,
                        a.created_at, a.updated_at
                 FROM customer_accounts a
@@ -90,6 +124,14 @@ public class CustomerAccountRepository {
                 UPDATE customer_accounts SET status = ?, last_workflow_request_id = ?
                 WHERE account_id = ?
                 """, status.name(), workflowRequestId, accountId);
+    }
+
+    public int assignProduct(UUID accountId, UUID productId) {
+        return jdbc.update("""
+                UPDATE customer_accounts
+                SET product_id = ?
+                WHERE account_id = ? AND product_id IS NULL AND status = 'PENDING_ACTIVATION'
+                """, productId, accountId);
     }
 
     public Optional<CustomerAccountLedgerMovementRecord> findMovementByLedgerEntry(UUID entryId) {
@@ -200,7 +242,8 @@ public class CustomerAccountRepository {
     private CustomerAccountRecord mapAccount(ResultSet rs, int row) throws SQLException {
         return new CustomerAccountRecord(rs.getObject("account_id", UUID.class), rs.getString("account_number"),
                 rs.getObject("customer_profile_id", UUID.class), rs.getObject("owner_identity_user_id", UUID.class),
-                CustomerType.valueOf(rs.getString("account_type")), rs.getString("base_currency"),
+                CustomerType.valueOf(rs.getString("account_type")), rs.getObject("product_id", UUID.class),
+                rs.getString("base_currency"),
                 rs.getObject("ledger_control_account_id", UUID.class),
                 CustomerAccountStatus.valueOf(rs.getString("status")),
                 rs.getObject("open_workflow_request_id", UUID.class),

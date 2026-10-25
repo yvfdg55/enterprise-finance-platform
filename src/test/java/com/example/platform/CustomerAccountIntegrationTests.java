@@ -97,6 +97,7 @@ class CustomerAccountIntegrationTests {
     private UUID platformActorId;
     private UUID controlAccountId;
     private UUID offsetAccountId;
+    private UUID defaultProductId;
 
     @BeforeEach
     void prepareLedgerControlConfiguration() {
@@ -112,6 +113,7 @@ class CustomerAccountIntegrationTests {
         platformActorId = actor(PLATFORM_AUTHORITIES);
         setActor(platformActorId);
         currencies.configure(CURRENCY, 2, RoundingMode.HALF_UP);
+        defaultProductId = createActiveProduct(platformActorId, "TEST_DEFAULT_" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
         controlAccountId = findOrCreateLedgerAccount(CONTROL_ACCOUNT_CODE, LedgerAccountType.LIABILITY,
                 "Synthetic customer deposit control", "حساب تحكم لودائع العملاء الاصطناعية");
         offsetAccountId = findOrCreateLedgerAccount(OFFSET_ACCOUNT_CODE, LedgerAccountType.ASSET,
@@ -143,7 +145,7 @@ class CustomerAccountIntegrationTests {
         UUID openRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_OPEN", profileId, "ACCOUNT_OPEN");
         Authentication owner = authenticationFor(ownerId);
         OpenCustomerAccountRequest command = new OpenCustomerAccountRequest(
-                profileId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
+                profileId, defaultProductId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
 
         mockMvc.perform(post("/api/accounts").with(authentication(owner)).with(csrf())
                         .header("Accept-Language", "ar")
@@ -169,6 +171,21 @@ class CustomerAccountIntegrationTests {
     }
 
     @Test
+    void openingAssignsTheSelectedActiveCurrencyCompatibleProduct() {
+        UUID ownerId = actor(OWNER_AUTHORITIES);
+        UUID profileId = createIndividualProfile(ownerId);
+        UUID openRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_OPEN", profileId, "ACCOUNT_OPEN");
+        setActor(platformActorId);
+        workflows.approve(openRequestId, "OPEN_APPROVED");
+        setActor(ownerId);
+        var account = accounts.open(profileId, defaultProductId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
+
+        assertEquals(defaultProductId, account.productId());
+        assertEquals(defaultProductId, jdbc.queryForObject("SELECT product_id FROM customer_accounts WHERE account_id = ?",
+                UUID.class, account.accountId()));
+    }
+
+    @Test
     void activationRequiresVerifiedKycAndPostedGlMovementsReconcileAndCloseOnlyAtZero() {
         UUID ownerId = actor(OWNER_AUTHORITIES);
         UUID approverId = actor(APPROVER_AUTHORITIES);
@@ -177,7 +194,7 @@ class CustomerAccountIntegrationTests {
         setActor(approverId);
         workflows.approve(openRequestId, "OPEN_APPROVED");
         setActor(ownerId);
-        var account = accounts.open(profileId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
+        var account = accounts.open(profileId, defaultProductId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
 
         UUID activationRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_ACTIVATE",
                 account.accountId(), "ACCOUNT_ACTIVATE");
@@ -295,7 +312,7 @@ class CustomerAccountIntegrationTests {
         setActor(approverId);
         workflows.approve(openRequestId, "OPEN_APPROVED");
         setActor(ownerId);
-        var account = accounts.open(profileId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
+        var account = accounts.open(profileId, defaultProductId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
 
         UUID unauthorizedId = actor(Set.of("identity:read", "privacy:data:access:confidential"));
         Authentication unauthorized = authenticationFor(unauthorizedId);
@@ -316,7 +333,7 @@ class CustomerAccountIntegrationTests {
         setActor(approverId);
         workflows.approve(openRequestId, "OPEN_APPROVED");
         setActor(ownerId);
-        var account = accounts.open(profileId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
+        var account = accounts.open(profileId, defaultProductId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
         UUID activationRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_ACTIVATE",
                 account.accountId(), "ACCOUNT_ACTIVATE");
         setActor(approverId);
@@ -362,7 +379,7 @@ class CustomerAccountIntegrationTests {
         setActor(approverId);
         workflows.approve(openRequestId, "OPEN_APPROVED");
         setActor(ownerId);
-        var account = accounts.open(profileId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
+        var account = accounts.open(profileId, defaultProductId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
         UUID activationRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_ACTIVATE",
                 account.accountId(), "ACCOUNT_ACTIVATE");
         setActor(approverId);
@@ -453,6 +470,20 @@ class CustomerAccountIntegrationTests {
             return matches.getFirst();
         }
         return ledgerAccounts.create(new CreateLedgerAccount(code, type, null, nameEn, nameAr)).accountId();
+    }
+
+    private UUID createActiveProduct(UUID actorId, String code) {
+        UUID productId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO account_products(
+                    product_id, product_code, product_type, name_en, name_ar, status,
+                    created_by_user_id, created_at, updated_at)
+                VALUES (?, ?, 'CURRENT_ACCOUNT', 'Test product', 'منتج اختبار', 'DRAFT', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, productId, code, actorId);
+        jdbc.update("INSERT INTO account_product_currencies(product_id, currency_code) VALUES (?, ?)",
+                productId, CURRENCY);
+        jdbc.update("UPDATE account_products SET status = 'ACTIVE' WHERE product_id = ?", productId);
+        return productId;
     }
 
     private UUID actor(Set<String> authorities) {

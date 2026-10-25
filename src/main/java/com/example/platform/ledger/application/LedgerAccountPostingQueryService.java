@@ -6,6 +6,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.time.Instant;
 
 import com.example.platform.ledger.domain.LedgerEntryStatus;
 import com.example.platform.ledger.domain.LedgerLineSide;
@@ -71,6 +72,34 @@ public class LedgerAccountPostingQueryService {
                 WHERE account_id = ? AND currency_code = ?
                 """, BigDecimal.class, accountId, currencyCode);
         return balance == null ? BigDecimal.ZERO : balance;
+    }
+
+    @Transactional(readOnly = true)
+    public BigDecimal customerAccountDailyPostedAmount(UUID accountId, String currencyCode,
+            LedgerLineSide side, Instant fromInclusive, Instant toExclusive) {
+        BigDecimal amount = jdbc.queryForObject("""
+                SELECT COALESCE(SUM(m.amount), 0)
+                FROM customer_account_ledger_movements m
+                JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
+                WHERE m.account_id = ? AND m.currency_code = ? AND m.side = ?
+                  AND e.status = 'POSTED' AND e.posted_at >= ? AND e.posted_at < ?
+                """, BigDecimal.class, accountId, currencyCode, side.name(),
+                java.sql.Timestamp.from(fromInclusive), java.sql.Timestamp.from(toExclusive));
+        return amount == null ? BigDecimal.ZERO : amount;
+    }
+
+    @Transactional(readOnly = true)
+    public int customerAccountDailyPostedTransactionCount(UUID accountId, String currencyCode,
+            Instant fromInclusive, Instant toExclusive) {
+        Integer count = jdbc.queryForObject("""
+                SELECT COUNT(DISTINCT m.ledger_entry_id)
+                FROM customer_account_ledger_movements m
+                JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
+                WHERE m.account_id = ? AND m.currency_code = ?
+                  AND e.status = 'POSTED' AND e.posted_at >= ? AND e.posted_at < ?
+                """, Integer.class, accountId, currencyCode,
+                java.sql.Timestamp.from(fromInclusive), java.sql.Timestamp.from(toExclusive));
+        return count == null ? 0 : count;
     }
 
     @Transactional(readOnly = true)
