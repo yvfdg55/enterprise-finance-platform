@@ -25,6 +25,9 @@ public record AccountProductResponse(
         BigDecimal dailyCreditLimit,
         BigDecimal dailyDebitLimit,
         Integer dailyTransactionCountLimit,
+        BigDecimal monthlyCreditLimit,
+        BigDecimal monthlyDebitLimit,
+        Integer monthlyTransactionCountLimit,
         AccountProductStatus status,
         UUID createdByUserId,
         Instant createdAt,
@@ -34,7 +37,8 @@ public record AccountProductResponse(
         return new AccountProductResponse(product.productId(), product.productCode(), product.productType(),
                 product.nameEn(), product.nameAr(), product.descriptionEn(), product.descriptionAr(),
                 product.supportedCurrencies(), product.eligibleCustomerTypes(), product.minimumBalance(), product.maximumBalance(),
-                product.dailyCreditLimit(), product.dailyDebitLimit(), product.dailyTransactionCountLimit(), product.status(),
+                product.dailyCreditLimit(), product.dailyDebitLimit(), product.dailyTransactionCountLimit(),
+                product.monthlyCreditLimit(), product.monthlyDebitLimit(), product.monthlyTransactionCountLimit(), product.status(),
                 product.createdByUserId(), product.createdAt(), product.updatedAt());
     }
 }

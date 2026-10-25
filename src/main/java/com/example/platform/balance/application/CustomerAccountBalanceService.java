@@ -5,7 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.HexFormat;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -44,6 +44,7 @@ public class CustomerAccountBalanceService implements CustomerAccountBalanceHold
     private static final Pattern REASON = Pattern.compile("[A-Z][A-Z0-9_-]{0,63}");
     private static final Pattern SOURCE = Pattern.compile("[A-Z][A-Z0-9_.-]{0,63}");
     private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("[A-Za-z0-9._:-]{8,128}");
+    private static final ZoneId BANK_ZONE = ZoneId.of("Africa/Cairo");
 
     private final CustomerAccountBalanceRepository balances;
     private final CustomerAccountRepository accounts;
@@ -235,8 +236,8 @@ public class CustomerAccountBalanceService implements CustomerAccountBalanceHold
                     && snapshot.accountingBalance().compareTo(product.minimumBalance()) < 0) {
                 throw conflict("BALANCE_PRODUCT_MINIMUM_NOT_MET", "error.balance.product_minimum_not_met");
             }
-            Instant dayStart = LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toInstant();
-            Instant dayEnd = dayStart.plusSeconds(86_400);
+            Instant dayStart = LocalDate.now(BANK_ZONE).atStartOfDay(BANK_ZONE).toInstant();
+            Instant dayEnd = LocalDate.now(BANK_ZONE).plusDays(1).atStartOfDay(BANK_ZONE).toInstant();
             if (product.dailyCreditLimit() != null
                     && ledger.customerAccountDailyPostedAmount(accountId, account.baseCurrency(), LedgerLineSide.CREDIT,
                             dayStart, dayEnd).compareTo(product.dailyCreditLimit()) > 0) {
@@ -252,6 +253,25 @@ public class CustomerAccountBalanceService implements CustomerAccountBalanceHold
                             dayStart, dayEnd) > product.dailyTransactionCountLimit()) {
                 throw conflict("BALANCE_DAILY_TRANSACTION_COUNT_LIMIT_EXCEEDED",
                         "error.balance.daily_transaction_count_limit_exceeded");
+            }
+            LocalDate bankDate = LocalDate.now(BANK_ZONE);
+            Instant monthStart = bankDate.withDayOfMonth(1).atStartOfDay(BANK_ZONE).toInstant();
+            Instant monthEnd = bankDate.withDayOfMonth(1).plusMonths(1).atStartOfDay(BANK_ZONE).toInstant();
+            if (product.monthlyCreditLimit() != null
+                    && ledger.customerAccountMonthlyEffectiveAmount(accountId, account.baseCurrency(), LedgerLineSide.CREDIT,
+                            monthStart, monthEnd).compareTo(product.monthlyCreditLimit()) > 0) {
+                throw conflict("BALANCE_MONTHLY_CREDIT_LIMIT_EXCEEDED", "error.balance.monthly_credit_limit_exceeded");
+            }
+            if (product.monthlyDebitLimit() != null
+                    && ledger.customerAccountMonthlyEffectiveAmount(accountId, account.baseCurrency(), LedgerLineSide.DEBIT,
+                            monthStart, monthEnd).compareTo(product.monthlyDebitLimit()) > 0) {
+                throw conflict("BALANCE_MONTHLY_DEBIT_LIMIT_EXCEEDED", "error.balance.monthly_debit_limit_exceeded");
+            }
+            if (product.monthlyTransactionCountLimit() != null
+                    && ledger.customerAccountMonthlyEffectiveTransactionCount(accountId, account.baseCurrency(),
+                            monthStart, monthEnd) > product.monthlyTransactionCountLimit()) {
+                throw conflict("BALANCE_MONTHLY_TRANSACTION_COUNT_LIMIT_EXCEEDED",
+                        "error.balance.monthly_transaction_count_limit_exceeded");
             }
         });
         if (snapshot.availableBalance().signum() < 0) {
@@ -275,8 +295,8 @@ public class CustomerAccountBalanceService implements CustomerAccountBalanceHold
         if (rules.isEmpty()) {
             return;
         }
-        Instant dayStart = LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toInstant();
-        Instant dayEnd = dayStart.plusSeconds(86_400);
+        Instant dayStart = LocalDate.now(BANK_ZONE).atStartOfDay(BANK_ZONE).toInstant();
+        Instant dayEnd = LocalDate.now(BANK_ZONE).plusDays(1).atStartOfDay(BANK_ZONE).toInstant();
         int count = ledger.customerAccountDailyPostedTransactionCount(accountId, account.baseCurrency(),
                 dayStart, dayEnd);
         for (AccountProductChannelLimitRecord rule : rules) {

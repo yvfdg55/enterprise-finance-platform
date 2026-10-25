@@ -37,11 +37,15 @@ public class AccountProductRepository {
                 INSERT INTO account_products(
                     product_id, product_code, product_type, name_en, name_ar,
                     description_en, description_ar, minimum_balance, maximum_balance,
-                    daily_credit_limit, daily_debit_limit, daily_transaction_count_limit, status, created_by_user_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    daily_credit_limit, daily_debit_limit, daily_transaction_count_limit,
+                    monthly_credit_limit, monthly_debit_limit, monthly_transaction_count_limit,
+                    status, created_by_user_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, product.productId(), product.productCode(), product.productType().name(),
                 product.nameEn(), product.nameAr(), product.descriptionEn(), product.descriptionAr(),
-                product.minimumBalance(), product.maximumBalance(), product.dailyCreditLimit(), product.dailyDebitLimit(), product.dailyTransactionCountLimit(), product.status().name(),
+                product.minimumBalance(), product.maximumBalance(), product.dailyCreditLimit(), product.dailyDebitLimit(),
+                product.dailyTransactionCountLimit(), product.monthlyCreditLimit(), product.monthlyDebitLimit(),
+                product.monthlyTransactionCountLimit(), product.status().name(),
                 product.createdByUserId(), timestamp(product.createdAt()), timestamp(product.updatedAt()));
 
         if (product.supportedCurrencies() != null && !product.supportedCurrencies().isEmpty()) {
@@ -59,7 +63,9 @@ public class AccountProductRepository {
                 SELECT p.product_id, p.product_code, p.product_type, p.name_en, p.name_ar,
                        p.description_en, p.description_ar, p.minimum_balance, p.maximum_balance,
                        p.status, p.created_by_user_id, p.created_at, p.updated_at,
-                       p.daily_credit_limit, p.daily_debit_limit, p.daily_transaction_count_limit, c.currency_code, e.customer_type
+                       p.daily_credit_limit, p.daily_debit_limit, p.daily_transaction_count_limit,
+                       p.monthly_credit_limit, p.monthly_debit_limit, p.monthly_transaction_count_limit,
+                       c.currency_code, e.customer_type
                 FROM account_products p
                 LEFT JOIN account_product_currencies c ON c.product_id = p.product_id
                 LEFT JOIN account_product_customer_types e ON e.product_id = p.product_id
@@ -74,7 +80,9 @@ public class AccountProductRepository {
                 SELECT p.product_id, p.product_code, p.product_type, p.name_en, p.name_ar,
                        p.description_en, p.description_ar, p.minimum_balance, p.maximum_balance,
                        p.status, p.created_by_user_id, p.created_at, p.updated_at,
-                       p.daily_credit_limit, p.daily_debit_limit, p.daily_transaction_count_limit, c.currency_code, e.customer_type
+                       p.daily_credit_limit, p.daily_debit_limit, p.daily_transaction_count_limit,
+                       p.monthly_credit_limit, p.monthly_debit_limit, p.monthly_transaction_count_limit,
+                       c.currency_code, e.customer_type
                 FROM account_products p
                 LEFT JOIN account_product_currencies c ON c.product_id = p.product_id
                 LEFT JOIN account_product_customer_types e ON e.product_id = p.product_id
@@ -88,7 +96,9 @@ public class AccountProductRepository {
                 SELECT p.product_id, p.product_code, p.product_type, p.name_en, p.name_ar,
                        p.description_en, p.description_ar, p.minimum_balance, p.maximum_balance,
                        p.status, p.created_by_user_id, p.created_at, p.updated_at,
-                       p.daily_credit_limit, p.daily_debit_limit, p.daily_transaction_count_limit, c.currency_code, e.customer_type
+                       p.daily_credit_limit, p.daily_debit_limit, p.daily_transaction_count_limit,
+                       p.monthly_credit_limit, p.monthly_debit_limit, p.monthly_transaction_count_limit,
+                       c.currency_code, e.customer_type
                 FROM account_products p
                 LEFT JOIN account_product_currencies c ON c.product_id = p.product_id
                 LEFT JOIN account_product_customer_types e ON e.product_id = p.product_id
@@ -110,7 +120,9 @@ public class AccountProductRepository {
                 SELECT p.product_id, p.product_code, p.product_type, p.name_en, p.name_ar,
                        p.description_en, p.description_ar, p.minimum_balance, p.maximum_balance,
                        p.status, p.created_by_user_id, p.created_at, p.updated_at,
-                       p.daily_credit_limit, p.daily_debit_limit, p.daily_transaction_count_limit, c.currency_code, e.customer_type
+                       p.daily_credit_limit, p.daily_debit_limit, p.daily_transaction_count_limit,
+                       p.monthly_credit_limit, p.monthly_debit_limit, p.monthly_transaction_count_limit,
+                       c.currency_code, e.customer_type
                 FROM account_products p
                 JOIN page_products page ON page.product_id = p.product_id
                 LEFT JOIN account_product_currencies c ON c.product_id = p.product_id
@@ -172,6 +184,16 @@ public class AccountProductRepository {
                 SET daily_credit_limit = ?, daily_debit_limit = ?, daily_transaction_count_limit = ?, updated_at = ?
                 WHERE product_id = ? AND status = 'DRAFT'
                 """, dailyCreditLimit, dailyDebitLimit, dailyTransactionCountLimit, timestamp(updatedAt), productId);
+    }
+
+    @Transactional
+    public int updateMonthlyLimits(UUID productId, BigDecimal monthlyCreditLimit, BigDecimal monthlyDebitLimit,
+            Integer monthlyTransactionCountLimit, Instant updatedAt) {
+        return jdbc.update("""
+                UPDATE account_products
+                SET monthly_credit_limit = ?, monthly_debit_limit = ?, monthly_transaction_count_limit = ?, updated_at = ?
+                WHERE product_id = ? AND status = 'DRAFT'
+                """, monthlyCreditLimit, monthlyDebitLimit, monthlyTransactionCountLimit, timestamp(updatedAt), productId);
     }
 
     public int activate(UUID productId, Instant updatedAt) {
@@ -245,7 +267,8 @@ public class AccountProductRepository {
                 product.nameEn(), product.nameAr(), product.descriptionEn(), product.descriptionAr(), currencies,
                 customerTypes,
                 product.minimumBalance(), product.maximumBalance(), product.dailyCreditLimit(), product.dailyDebitLimit(),
-                product.dailyTransactionCountLimit(), product.status(), product.createdByUserId(),
+                product.dailyTransactionCountLimit(), product.monthlyCreditLimit(), product.monthlyDebitLimit(),
+                product.monthlyTransactionCountLimit(), product.status(), product.createdByUserId(),
                 product.createdAt(), product.updatedAt());
     }
 
@@ -258,7 +281,10 @@ public class AccountProductRepository {
                 rs.getString("customer_type") == null ? Set.of() : Set.of(CustomerType.valueOf(rs.getString("customer_type"))),
                 rs.getBigDecimal("minimum_balance"), rs.getBigDecimal("maximum_balance"),
                 rs.getBigDecimal("daily_credit_limit"), rs.getBigDecimal("daily_debit_limit"),
-                rs.getObject("daily_transaction_count_limit", Integer.class), AccountProductStatus.valueOf(rs.getString("status")),
+                rs.getObject("daily_transaction_count_limit", Integer.class),
+                rs.getBigDecimal("monthly_credit_limit"), rs.getBigDecimal("monthly_debit_limit"),
+                rs.getObject("monthly_transaction_count_limit", Integer.class),
+                AccountProductStatus.valueOf(rs.getString("status")),
                 rs.getObject("created_by_user_id", UUID.class), rs.getTimestamp("created_at").toInstant(),
                 rs.getTimestamp("updated_at").toInstant());
     }

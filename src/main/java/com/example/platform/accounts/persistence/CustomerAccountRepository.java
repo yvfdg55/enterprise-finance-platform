@@ -73,12 +73,16 @@ public class CustomerAccountRepository {
                 INSERT INTO customer_account_product_snapshots(
                     snapshot_id, account_id, product_id, product_code, product_type,
                     name_en, name_ar, description_en, description_ar, minimum_balance,
-                    maximum_balance, daily_credit_limit, daily_debit_limit, daily_transaction_count_limit, currency_code, customer_type, captured_at, captured_by_user_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    maximum_balance, daily_credit_limit, daily_debit_limit, daily_transaction_count_limit,
+                    monthly_credit_limit, monthly_debit_limit, monthly_transaction_count_limit,
+                    currency_code, customer_type, captured_at, captured_by_user_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, snapshot.snapshotId(), snapshot.accountId(), snapshot.productId(), snapshot.productCode(),
                 snapshot.productType().name(), snapshot.nameEn(), snapshot.nameAr(), snapshot.descriptionEn(),
                 snapshot.descriptionAr(), snapshot.minimumBalance(), snapshot.maximumBalance(), snapshot.dailyCreditLimit(),
-                snapshot.dailyDebitLimit(), snapshot.dailyTransactionCountLimit(), snapshot.currencyCode(), snapshot.customerType().name(),
+                snapshot.dailyDebitLimit(), snapshot.dailyTransactionCountLimit(), snapshot.monthlyCreditLimit(),
+                snapshot.monthlyDebitLimit(), snapshot.monthlyTransactionCountLimit(), snapshot.currencyCode(),
+                snapshot.customerType().name(),
                 Timestamp.from(snapshot.capturedAt()), snapshot.capturedByUserId());
     }
 
@@ -86,7 +90,9 @@ public class CustomerAccountRepository {
         return jdbc.query("""
                 SELECT snapshot_id, account_id, product_id, product_code, product_type,
                        name_en, name_ar, description_en, description_ar, minimum_balance,
-                       maximum_balance, daily_credit_limit, daily_debit_limit, daily_transaction_count_limit, currency_code, customer_type, captured_at, captured_by_user_id
+                       maximum_balance, daily_credit_limit, daily_debit_limit, daily_transaction_count_limit,
+                       monthly_credit_limit, monthly_debit_limit, monthly_transaction_count_limit,
+                       currency_code, customer_type, captured_at, captured_by_user_id
                 FROM customer_account_product_snapshots
                 WHERE account_id = ?
                 """, (rs, row) -> new CustomerAccountProductSnapshot(
@@ -95,7 +101,10 @@ public class CustomerAccountRepository {
                         AccountProductType.valueOf(rs.getString("product_type")), rs.getString("name_en"),
                         rs.getString("name_ar"), rs.getString("description_en"), rs.getString("description_ar"),
                         rs.getBigDecimal("minimum_balance"), rs.getBigDecimal("maximum_balance"), rs.getBigDecimal("daily_credit_limit"),
-                        rs.getBigDecimal("daily_debit_limit"), rs.getObject("daily_transaction_count_limit", Integer.class), rs.getString("currency_code"), CustomerType.valueOf(rs.getString("customer_type")),
+                        rs.getBigDecimal("daily_debit_limit"), rs.getObject("daily_transaction_count_limit", Integer.class),
+                        rs.getBigDecimal("monthly_credit_limit"), rs.getBigDecimal("monthly_debit_limit"),
+                        rs.getObject("monthly_transaction_count_limit", Integer.class), rs.getString("currency_code"),
+                        CustomerType.valueOf(rs.getString("customer_type")),
                         rs.getTimestamp("captured_at").toInstant(),
                         rs.getObject("captured_by_user_id", UUID.class)), accountId).stream().findFirst();
     }

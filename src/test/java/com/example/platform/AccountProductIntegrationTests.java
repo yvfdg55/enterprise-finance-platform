@@ -207,6 +207,29 @@ class AccountProductIntegrationTests {
     }
 
     @Test
+    void configuresMonthlyLimitsOnlyBeforeActivation() {
+        actor(Set.of("accounts:products:create"));
+        AccountProductRecord product = products.create(code(), AccountProductType.CURRENT_ACCOUNT,
+                "Current", "جاري", null, null, null, null);
+
+        actor(Set.of("accounts:products:update"));
+        AccountProductRecord updated = products.updateLimits(product.productId(), null, null, null,
+                new BigDecimal("10000.00"), new BigDecimal("5000.00"), 40);
+        assertEquals(0, new BigDecimal("10000.00").compareTo(updated.monthlyCreditLimit()));
+        assertEquals(0, new BigDecimal("5000.00").compareTo(updated.monthlyDebitLimit()));
+        assertEquals(40, updated.monthlyTransactionCountLimit());
+
+        products.addCurrency(product.productId(), CURRENCY);
+        actor(Set.of("accounts:products:activate"));
+        products.activate(product.productId());
+        actor(Set.of("accounts:products:update"));
+        CustomerAccountException immutable = assertThrows(CustomerAccountException.class,
+                () -> products.updateLimits(product.productId(), null, null, null,
+                        BigDecimal.ONE, null, null));
+        assertEquals("ACCOUNT_PRODUCT_IMMUTABLE", immutable.code());
+    }
+
+    @Test
     void recordsCreationCurrencyAndLifecycleAuditEvents() {
         actor(Set.of("accounts:products:create"));
         AccountProductRecord product = products.create(code(), AccountProductType.CURRENT_ACCOUNT,

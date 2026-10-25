@@ -180,6 +180,27 @@ public class AccountProductService {
     }
 
     @Transactional
+    public AccountProductRecord updateLimits(UUID productId, BigDecimal dailyCreditLimit, BigDecimal dailyDebitLimit,
+            Integer dailyTransactionCountLimit, BigDecimal monthlyCreditLimit, BigDecimal monthlyDebitLimit,
+            Integer monthlyTransactionCountLimit) {
+        AccountProductRecord current = updateDailyLimits(productId, dailyCreditLimit, dailyDebitLimit,
+                dailyTransactionCountLimit);
+        if ((monthlyCreditLimit != null && monthlyCreditLimit.signum() < 0)
+                || (monthlyDebitLimit != null && monthlyDebitLimit.signum() < 0)
+                || (monthlyTransactionCountLimit != null && monthlyTransactionCountLimit < 0)) {
+            throw badRequest("ACCOUNT_PRODUCT_REQUEST_INVALID", "error.accounts.product_request_invalid");
+        }
+        if (current.status() != AccountProductStatus.DRAFT) {
+            throw conflict("ACCOUNT_PRODUCT_IMMUTABLE", "error.accounts.product_immutable");
+        }
+        if (products.updateMonthlyLimits(productId, monthlyCreditLimit, monthlyDebitLimit,
+                monthlyTransactionCountLimit, Instant.now()) != 1) {
+            throw conflict("ACCOUNT_PRODUCT_STATE_INVALID", "error.accounts.product_state_invalid");
+        }
+        return products.find(productId, false).orElseThrow(this::notFound);
+    }
+
+    @Transactional
     public AccountProductRecord replaceEligibleCustomerTypes(UUID productId, Set<CustomerType> customerTypes) {
         UUID actorId = requireActor("accounts:products:eligibility:update");
         if (customerTypes == null) {

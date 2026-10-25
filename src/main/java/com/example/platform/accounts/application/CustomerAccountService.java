@@ -202,6 +202,7 @@ public class CustomerAccountService {
         return new CustomerAccountProductSnapshot(UUID.randomUUID(), accountId, product.productId(), product.productCode(),
                 product.productType(), product.nameEn(), product.nameAr(), product.descriptionEn(), product.descriptionAr(),
                 product.minimumBalance(), product.maximumBalance(), product.dailyCreditLimit(), product.dailyDebitLimit(), product.dailyTransactionCountLimit(),
+                product.monthlyCreditLimit(), product.monthlyDebitLimit(), product.monthlyTransactionCountLimit(),
                 currencyCode, customerType, capturedAt, actorId);
     }
 

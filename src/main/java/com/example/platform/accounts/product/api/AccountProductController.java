@@ -79,8 +79,9 @@ public class AccountProductController {
     @PreAuthorize("hasAuthority('accounts:products:update')")
     public AccountProductResponse updateLimits(@PathVariable UUID productId,
             @Valid @RequestBody UpdateAccountProductLimitsRequest request) {
-        return AccountProductResponse.from(products.updateDailyLimits(productId, request.dailyCreditLimit(),
-                request.dailyDebitLimit(), request.dailyTransactionCountLimit()));
+        return AccountProductResponse.from(products.updateLimits(productId, request.dailyCreditLimit(),
+                request.dailyDebitLimit(), request.dailyTransactionCountLimit(), request.monthlyCreditLimit(),
+                request.monthlyDebitLimit(), request.monthlyTransactionCountLimit()));
     }
 
     @PostMapping("/{productId}/channel-limits")

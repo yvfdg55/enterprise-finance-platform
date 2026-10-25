@@ -102,6 +102,46 @@ public class LedgerAccountPostingQueryService {
         return count == null ? 0 : count;
     }
 
+    /** Net effective usage in the bank month; posted reversals reduce the original movement. */
+    @Transactional(readOnly = true)
+    public BigDecimal customerAccountMonthlyEffectiveAmount(UUID accountId, String currencyCode,
+            LedgerLineSide originalSide, Instant fromInclusive, Instant toExclusive) {
+        BigDecimal amount = jdbc.queryForObject("""
+                SELECT GREATEST(COALESCE(SUM(CASE
+                    WHEN COALESCE(original_movement.side, m.side) = ?
+                    THEN CASE WHEN e.reversal_of_entry_id IS NULL THEN m.amount ELSE -m.amount END
+                    ELSE 0 END), 0), 0)
+                FROM customer_account_ledger_movements m
+                JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
+                LEFT JOIN customer_account_ledger_movements original_movement
+                    ON original_movement.ledger_entry_id = e.reversal_of_entry_id
+                WHERE m.account_id = ? AND m.currency_code = ? AND e.status = 'POSTED'
+                  AND e.posted_at >= ? AND e.posted_at < ?
+                """, BigDecimal.class, originalSide.name(), accountId, currencyCode,
+                java.sql.Timestamp.from(fromInclusive), java.sql.Timestamp.from(toExclusive));
+        return amount == null ? BigDecimal.ZERO : amount;
+    }
+
+    /** Counts only currently effective original postings; failed and reversed operations are excluded. */
+    @Transactional(readOnly = true)
+    public int customerAccountMonthlyEffectiveTransactionCount(UUID accountId, String currencyCode,
+            Instant fromInclusive, Instant toExclusive) {
+        Integer count = jdbc.queryForObject("""
+                SELECT COUNT(DISTINCT m.ledger_entry_id)
+                FROM customer_account_ledger_movements m
+                JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
+                WHERE m.account_id = ? AND m.currency_code = ? AND e.status = 'POSTED'
+                  AND e.reversal_of_entry_id IS NULL
+                  AND e.posted_at >= ? AND e.posted_at < ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM ledger_journal_entries reversal
+                      WHERE reversal.reversal_of_entry_id = e.entry_id
+                        AND reversal.status = 'POSTED')
+                """, Integer.class, accountId, currencyCode,
+                java.sql.Timestamp.from(fromInclusive), java.sql.Timestamp.from(toExclusive));
+        return count == null ? 0 : count;
+    }
+
     @Transactional(readOnly = true)
     public BigDecimal customerSubledgersTotal(UUID ledgerAccountId, String currencyCode) {
         BigDecimal balance = jdbc.queryForObject("""
