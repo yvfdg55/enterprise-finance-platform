@@ -164,7 +164,7 @@ class AccountProductIntegrationTests {
         AccountProductRecord product = products.create(code(), AccountProductType.CURRENT_ACCOUNT,
                 "Current", "جاري", null, null, null, null);
 
-        actor(Set.of("accounts:products:update"));
+        actor(Set.of("accounts:products:limits:update"));
         AccountProductRecord updated = products.updateDailyLimits(product.productId(),
                 new BigDecimal("1000.00"), new BigDecimal("500.00"), 12);
         assertEquals(0, new BigDecimal("1000.00").compareTo(updated.dailyCreditLimit()));
@@ -175,7 +175,7 @@ class AccountProductIntegrationTests {
         products.addCurrency(product.productId(), CURRENCY);
         actor(Set.of("accounts:products:activate"));
         products.activate(product.productId());
-        actor(Set.of("accounts:products:update"));
+        actor(Set.of("accounts:products:limits:update"));
         CustomerAccountException immutable = assertThrows(CustomerAccountException.class,
                 () -> products.updateDailyLimits(product.productId(), BigDecimal.ZERO, BigDecimal.ZERO, 1));
         assertEquals("ACCOUNT_PRODUCT_IMMUTABLE", immutable.code());
@@ -187,7 +187,7 @@ class AccountProductIntegrationTests {
         AccountProductRecord product = products.create(code(), AccountProductType.CURRENT_ACCOUNT,
                 "Current", "جاري", null, null, null, null);
 
-        actor(Set.of("accounts:products:update"));
+        actor(Set.of("accounts:products:channel-limits:update"));
         var limit = products.configureChannelLimit(product.productId(), "MOBILE", null, "DEBIT",
                 null, new BigDecimal("250.00"), 3);
         assertEquals("MOBILE", limit.channelCode());
@@ -199,7 +199,7 @@ class AccountProductIntegrationTests {
         products.addCurrency(product.productId(), CURRENCY);
         actor(Set.of("accounts:products:activate"));
         products.activate(product.productId());
-        actor(Set.of("accounts:products:update"));
+        actor(Set.of("accounts:products:channel-limits:update"));
         CustomerAccountException immutable = assertThrows(CustomerAccountException.class,
                 () -> products.configureChannelLimit(product.productId(), "ATM", null, "ANY",
                         BigDecimal.TEN, null, null));
@@ -212,7 +212,7 @@ class AccountProductIntegrationTests {
         AccountProductRecord product = products.create(code(), AccountProductType.CURRENT_ACCOUNT,
                 "Current", "جاري", null, null, null, null);
 
-        actor(Set.of("accounts:products:update"));
+        actor(Set.of("accounts:products:limits:update"));
         AccountProductRecord updated = products.updateLimits(product.productId(), null, null, null,
                 new BigDecimal("10000.00"), new BigDecimal("5000.00"), 40);
         assertEquals(0, new BigDecimal("10000.00").compareTo(updated.monthlyCreditLimit()));
@@ -222,7 +222,7 @@ class AccountProductIntegrationTests {
         products.addCurrency(product.productId(), CURRENCY);
         actor(Set.of("accounts:products:activate"));
         products.activate(product.productId());
-        actor(Set.of("accounts:products:update"));
+        actor(Set.of("accounts:products:limits:update"));
         CustomerAccountException immutable = assertThrows(CustomerAccountException.class,
                 () -> products.updateLimits(product.productId(), null, null, null,
                         BigDecimal.ONE, null, null));

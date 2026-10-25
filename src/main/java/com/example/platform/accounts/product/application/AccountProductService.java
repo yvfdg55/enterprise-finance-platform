@@ -159,7 +159,7 @@ public class AccountProductService {
     @Transactional
     public AccountProductRecord updateDailyLimits(UUID productId, BigDecimal dailyCreditLimit,
             BigDecimal dailyDebitLimit, Integer dailyTransactionCountLimit) {
-        UUID actorId = requireActor("accounts:products:update");
+        UUID actorId = requireActor("accounts:products:limits:update");
         if ((dailyCreditLimit != null && dailyCreditLimit.signum() < 0)
                 || (dailyDebitLimit != null && dailyDebitLimit.signum() < 0)
                 || (dailyTransactionCountLimit != null && dailyTransactionCountLimit < 0)) {
@@ -258,7 +258,7 @@ public class AccountProductService {
     public AccountProductChannelLimitRecord configureChannelLimit(UUID productId, String channelCode, UUID branchId,
             String operationType, BigDecimal dailyCreditLimit, BigDecimal dailyDebitLimit,
             Integer dailyTransactionCountLimit) {
-        UUID actorId = requireActor("accounts:products:update");
+        UUID actorId = requireActor("accounts:products:channel-limits:update");
         AccountProductRecord current = requireProduct(productId, true);
         if (current.status() != AccountProductStatus.DRAFT || channelCode == null
                 || !channelCode.matches("[A-Z_]{3,20}") || operationType == null

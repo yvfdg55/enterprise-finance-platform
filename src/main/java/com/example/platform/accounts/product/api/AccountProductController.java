@@ -76,7 +76,7 @@ public class AccountProductController {
     }
 
     @PutMapping("/{productId}/limits")
-    @PreAuthorize("hasAuthority('accounts:products:update')")
+    @PreAuthorize("hasAuthority('accounts:products:limits:update')")
     public AccountProductResponse updateLimits(@PathVariable UUID productId,
             @Valid @RequestBody UpdateAccountProductLimitsRequest request) {
         return AccountProductResponse.from(products.updateLimits(productId, request.dailyCreditLimit(),
@@ -85,7 +85,7 @@ public class AccountProductController {
     }
 
     @PostMapping("/{productId}/channel-limits")
-    @PreAuthorize("hasAuthority('accounts:products:update')")
+    @PreAuthorize("hasAuthority('accounts:products:channel-limits:update')")
     public com.example.platform.accounts.product.domain.AccountProductChannelLimitRecord configureChannelLimit(
             @PathVariable UUID productId,
             @Valid @RequestBody ConfigureAccountProductChannelLimitRequest request) {

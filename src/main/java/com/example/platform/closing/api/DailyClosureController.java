@@ -27,7 +27,7 @@ public class DailyClosureController {
         return ResponseEntity.status(HttpStatus.CREATED).body(closures.start(request.businessDate()));
     }
     @PostMapping("/{runId}/execute")
-    @PreAuthorize("hasAuthority('operations:eod:start')")
+    @PreAuthorize("hasAuthority('operations:eod:execute')")
     public DailyClosureRunRecord execute(@PathVariable UUID runId) { return closures.execute(runId); }
     @GetMapping("/{runId}")
     @PreAuthorize("hasAuthority('operations:eod:read')")
