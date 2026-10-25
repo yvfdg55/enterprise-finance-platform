@@ -22,6 +22,7 @@ import com.example.platform.privacy.authorization.PrivacyAuthorizationPolicy;
 import com.example.platform.transactionengine.domain.FinancialOperationException;
 import com.example.platform.transactionengine.domain.FinancialOperationRecord;
 import com.example.platform.transactionengine.domain.FinancialOperationStatus;
+import com.example.platform.transactionengine.domain.BankingChannel;
 import com.example.platform.transactionengine.persistence.FinancialOperationRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -224,7 +225,7 @@ public class FinancialOperationService {
                 normalized.referenceType(), normalized.referenceId(), recoveryOf, normalized.customerAccountId(),
                 normalized.amount(), normalized.currencyCode(), normalized.requiresAvailableFunds(),
                 normalized.requestFingerprint(), actor.getUserId(), 0, java.time.Instant.now(), java.time.Instant.now(),
-                null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, normalized.channelCode());
         try {
             int inserted = operations.insert(proposed, keyHash, requestHash);
             if (inserted == 0) {
@@ -272,14 +273,29 @@ public class FinancialOperationService {
                 || !SHA256.matcher(command.requestFingerprint() == null ? "" : command.requestFingerprint()).matches()
                 || command.idempotencyKey() == null || !IDEMPOTENCY_KEY.matcher(command.idempotencyKey()).matches()
                 || ((command.referenceType() == null) != (command.referenceId() == null))
-                || (command.referenceType() != null && !validCode(command.referenceType()))) {
+                || (command.referenceType() != null && !validCode(command.referenceType()))
+                || !validChannel(command.channelCode())) {
             throw badRequest("TRANSACTION_OPERATION_INVALID", "error.transaction_engine.operation_invalid");
         }
         LedgerCurrencyPolicy policy = currencies.requireConfigured(command.currencyCode());
         BigDecimal amount = normalizeAmount(command.amount(), policy);
         return new NormalizedCommand(command.operationType(), command.sourceType(), command.sourceId(),
                 command.referenceType(), command.referenceId(), command.customerAccountId(), amount,
-                command.currencyCode(), command.requiresAvailableFunds(), command.requestFingerprint());
+                command.currencyCode(), command.requiresAvailableFunds(), command.requestFingerprint(),
+                normalizedChannel(command.channelCode()));
+    }
+
+    private boolean validChannel(String channelCode) {
+        try {
+            BankingChannel.valueOf(channelCode == null ? "" : channelCode);
+            return true;
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
+    }
+
+    private String normalizedChannel(String channelCode) {
+        return BankingChannel.valueOf(channelCode).name();
     }
 
     private BigDecimal normalizeAmount(BigDecimal amount, LedgerCurrencyPolicy policy) {
@@ -303,6 +319,7 @@ public class FinancialOperationService {
                 && failed.amount().compareTo(proposed.amount()) == 0
                 && failed.currencyCode().equals(proposed.currencyCode())
                 && failed.requiresAvailableFunds() == proposed.requiresAvailableFunds()
+                && failed.channelCode().equals(proposed.channelCode())
                 && failed.requestFingerprint().equals(proposed.requestFingerprint());
     }
 
@@ -317,6 +334,7 @@ public class FinancialOperationService {
                 && previous.amount().compareTo(proposed.amount()) == 0
                 && previous.currencyCode().equals(proposed.currencyCode())
                 && previous.requiresAvailableFunds() == proposed.requiresAvailableFunds()
+                && previous.channelCode().equals(proposed.channelCode())
                 && previous.requestFingerprint().equals(proposed.requestFingerprint())
                 && operationsRequestHashMatches(previous.operationId(), requestHash);
     }
@@ -332,7 +350,7 @@ public class FinancialOperationService {
                 command.referenceId() == null ? "" : command.referenceId().toString(),
                 recoveryOf == null ? "" : recoveryOf.toString(), command.customerAccountId().toString(),
                 command.amount().stripTrailingZeros().toPlainString(), command.currencyCode(),
-                Boolean.toString(command.requiresAvailableFunds()), command.requestFingerprint());
+                Boolean.toString(command.requiresAvailableFunds()), command.requestFingerprint(), command.channelCode());
         return sha256(canonical);
     }
 
@@ -408,7 +426,7 @@ public class FinancialOperationService {
 
     private record NormalizedCommand(String operationType, String sourceType, UUID sourceId,
             String referenceType, UUID referenceId, UUID customerAccountId, BigDecimal amount,
-            String currencyCode, boolean requiresAvailableFunds, String requestFingerprint) {
+            String currencyCode, boolean requiresAvailableFunds, String requestFingerprint, String channelCode) {
     }
 
     private static final class WorkFailure extends RuntimeException {

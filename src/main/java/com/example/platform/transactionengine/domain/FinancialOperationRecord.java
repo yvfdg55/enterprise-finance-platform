@@ -30,5 +30,6 @@ public record FinancialOperationRecord(
         UUID reservationId,
         UUID reversalEntryId,
         String resultCode,
-        String failureCode) {
+        String failureCode,
+        String channelCode) {
 }

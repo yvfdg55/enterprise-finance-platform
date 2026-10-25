@@ -26,14 +26,14 @@ public class FinancialOperationRepository {
                 INSERT INTO transaction_engine_operations(
                     operation_id, operation_type, status, source_type, source_id, reference_type, reference_id,
                     recovery_of_operation_id, customer_account_id, amount, currency_code, requires_available_funds,
-                    request_fingerprint, idempotency_key_hash, request_hash, created_by_user_id, attempt_count,
+                    request_fingerprint, channel_code, idempotency_key_hash, request_hash, created_by_user_id, attempt_count,
                     created_at, updated_at)
-                VALUES (?, ?, 'INITIATED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                VALUES (?, ?, 'INITIATED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                 ON CONFLICT (idempotency_key_hash) DO NOTHING
                 """, operation.operationId(), operation.operationType(), operation.sourceType(), operation.sourceId(),
                 operation.referenceType(), operation.referenceId(), operation.recoveryOfOperationId(),
                 operation.customerAccountId(), operation.amount(), operation.currencyCode(),
-                operation.requiresAvailableFunds(), operation.requestFingerprint(), idempotencyKeyHash,
+                operation.requiresAvailableFunds(), operation.requestFingerprint(), operation.channelCode(), idempotencyKeyHash,
                 requestHash, operation.createdByUserId());
     }
 
@@ -172,6 +172,7 @@ public class FinancialOperationRepository {
                 rs.getObject("reservation_id", UUID.class),
                 rs.getObject("reversal_entry_id", UUID.class),
                 rs.getString("result_code"),
-                rs.getString("failure_code"));
+                rs.getString("failure_code"),
+                rs.getString("channel_code"));
     }
 }
