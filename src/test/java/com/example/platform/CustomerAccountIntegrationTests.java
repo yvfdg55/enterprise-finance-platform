@@ -305,6 +305,52 @@ class CustomerAccountIntegrationTests {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void accountTransactionsEndpointReturnsOrderedPagedPostedMovementsAndProtectsOwnership() throws Exception {
+        UUID ownerId = actor(OWNER_AUTHORITIES);
+        UUID approverId = actor(APPROVER_AUTHORITIES);
+        UUID profileId = createIndividualProfile(ownerId);
+        UUID openRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_OPEN", profileId, "ACCOUNT_OPEN");
+        setActor(approverId);
+        workflows.approve(openRequestId, "OPEN_APPROVED");
+        setActor(ownerId);
+        var account = accounts.open(profileId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
+        UUID activationRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_ACTIVATE",
+                account.accountId(), "ACCOUNT_ACTIVATE");
+        setActor(approverId);
+        workflows.approve(activationRequestId, "ACTIVATE_APPROVED");
+        insertVerifiedKycCase(profileId, ownerId);
+        setActor(approverId);
+        accounts.activate(account.accountId(), activationRequestId, "KYC_VERIFIED");
+        setActor(platformActorId);
+        var posted = postFunding(account.accountId(), "statement-funding-" + UUID.randomUUID());
+        journals.reversePostedEntry(posted.entryId(), "STATEMENT_REVERSAL", "statement-reversal-" + UUID.randomUUID());
+
+        mockMvc.perform(get("/api/accounts/{id}/transactions", account.accountId())
+                        .param("page", "0").param("size", "1")
+                        .with(authentication(authenticationFor(ownerId))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(1))
+                .andExpect(jsonPath("$.hasNext").value(true))
+                .andExpect(jsonPath("$.entries.length()").value(1))
+                .andExpect(jsonPath("$.entries[0].side").value("DEBIT"));
+
+        mockMvc.perform(get("/api/accounts/{id}/transactions", account.accountId())
+                        .param("page", "1").param("size", "1")
+                        .with(authentication(authenticationFor(ownerId))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasNext").value(false))
+                .andExpect(jsonPath("$.entries.length()").value(1))
+                .andExpect(jsonPath("$.entries[0].side").value("CREDIT"));
+
+        UUID otherUser = actor(Set.of("accounts:read:own", "privacy:data:access:confidential"));
+        mockMvc.perform(get("/api/accounts/{id}/transactions", account.accountId())
+                        .with(authentication(authenticationFor(otherUser))))
+                .andExpect(status().isForbidden());
+    }
+
     private UUID createIndividualProfile(UUID ownerId) {
         IdentityUser owner = users.findById(ownerId).orElseThrow();
         return profiles.saveAndFlush(CustomerProfile.individual(owner, "Synthetic", "Account Holder")).getId();

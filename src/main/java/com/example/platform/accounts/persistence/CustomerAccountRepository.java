@@ -11,6 +11,7 @@ import com.example.platform.accounts.domain.CustomerAccountLedgerMappingRecord;
 import com.example.platform.accounts.domain.CustomerAccountLedgerMovementRecord;
 import com.example.platform.accounts.domain.CustomerAccountRecord;
 import com.example.platform.accounts.domain.CustomerAccountStatus;
+import com.example.platform.accounts.domain.CustomerAccountStatementEntry;
 import com.example.platform.customer.domain.CustomerType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -94,6 +95,35 @@ public class CustomerAccountRepository {
                        currency_code, side, amount
                 FROM customer_account_ledger_movements WHERE ledger_entry_id = ?
                 """, movementMapper(), entryId).stream().findFirst();
+    }
+
+    public List<CustomerAccountStatementEntry> findStatementPage(UUID accountId, int page, int size) {
+        long offset = (long) page * size;
+        return jdbc.query("""
+                SELECT m.movement_id, m.ledger_entry_id, m.reversal_of_movement_id, m.currency_code,
+                       m.side, m.amount, e.posted_at, e.source_code, e.reason_code, e.reversal_of_entry_id
+                FROM customer_account_ledger_movements m
+                JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
+                WHERE m.account_id = ? AND e.status IN ('POSTED', 'REVERSED')
+                ORDER BY e.posted_at DESC, m.movement_id DESC
+                LIMIT ? OFFSET ?
+                """, (rs, row) -> new CustomerAccountStatementEntry(
+                        rs.getObject("movement_id", UUID.class), rs.getObject("ledger_entry_id", UUID.class),
+                        rs.getObject("reversal_of_movement_id", UUID.class), rs.getString("currency_code"),
+                        rs.getString("side"), rs.getBigDecimal("amount"), rs.getTimestamp("posted_at").toInstant(),
+                        rs.getString("source_code"), rs.getString("reason_code"),
+                        rs.getObject("reversal_of_entry_id", UUID.class)),
+                accountId, size, offset);
+    }
+
+    public long countStatementEntries(UUID accountId) {
+        Long count = jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM customer_account_ledger_movements m
+                JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
+                WHERE m.account_id = ? AND e.status IN ('POSTED', 'REVERSED')
+                """, Long.class, accountId);
+        return count == null ? 0 : count;
     }
 
     public int insertMovement(CustomerAccountLedgerMovementRecord movement) {

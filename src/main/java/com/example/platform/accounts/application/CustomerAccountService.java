@@ -115,6 +115,17 @@ public class CustomerAccountService {
         return calculateAndReconcile(account);
     }
 
+    @Transactional(readOnly = true)
+    public CustomerAccountStatementPage readStatement(UUID accountId, int page, int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw badRequest("CUSTOMER_ACCOUNT_REQUEST_INVALID", "error.accounts.request_invalid");
+        }
+        CustomerAccountRecord account = requireAccount(accountId, false);
+        requireAccountRead(account, "accounts:read:own", "accounts:read:any", false);
+        return new CustomerAccountStatementPage(accounts.findStatementPage(account.accountId(), page, size),
+                accounts.countStatementEntries(account.accountId()), page, size);
+    }
+
     @Transactional
     public CustomerAccountRecord activate(UUID accountId, UUID workflowRequestId, String reasonCode) {
         return transition(accountId, workflowRequestId, reasonCode, "accounts:activate",

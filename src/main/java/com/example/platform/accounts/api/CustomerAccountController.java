@@ -5,6 +5,8 @@ import java.util.UUID;
 import com.example.platform.accounts.application.CustomerAccountLedgerMappingService;
 import com.example.platform.accounts.application.CustomerAccountService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,10 +14,13 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.validation.annotation.Validated;
 
 @RestController
 @RequestMapping("/api/accounts")
+@Validated
 public class CustomerAccountController {
 
     private final CustomerAccountService accounts;
@@ -46,6 +51,13 @@ public class CustomerAccountController {
         var result = accounts.readBalance(accountId);
         return new CustomerAccountBalanceResponse(result.account().accountId(), result.account().accountNumber(),
                 result.account().baseCurrency(), result.amount(), "POSTED_LEDGER_AND_SUBLEDGER");
+    }
+
+    @GetMapping("/{accountId}/transactions")
+    public CustomerAccountStatementResponse transactions(@PathVariable UUID accountId,
+            @RequestParam(defaultValue = "0") @Min(0) @Max(100_000) int page,
+            @RequestParam(defaultValue = "50") @Min(1) @Max(100) int size) {
+        return CustomerAccountStatementResponse.from(accounts.readStatement(accountId, page, size));
     }
 
     @PostMapping("/{accountId}/activate")
