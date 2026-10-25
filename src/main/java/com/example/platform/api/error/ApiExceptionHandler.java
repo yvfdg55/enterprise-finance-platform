@@ -18,6 +18,7 @@ import com.example.platform.kyc.storage.KycStoredDataCorruptException;
 import com.example.platform.workflow.domain.WorkflowException;
 import com.example.platform.ledger.domain.LedgerException;
 import com.example.platform.accounts.domain.CustomerAccountException;
+import com.example.platform.branch.domain.BankBranchException;
 import com.example.platform.privacy.application.PrivacyRedactor;
 import com.example.platform.privacy.domain.PrivacyException;
 import com.example.platform.transactionengine.domain.FinancialOperationException;
@@ -95,6 +96,11 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(CustomerAccountException.class)
     ResponseEntity<ApiErrorResponse> handleCustomerAccountError(CustomerAccountException exception) {
+        return error(exception.status(), exception.code(), exception.messageKey());
+    }
+
+    @ExceptionHandler(BankBranchException.class)
+    ResponseEntity<ApiErrorResponse> handleBankBranchError(BankBranchException exception) {
         return error(exception.status(), exception.code(), exception.messageKey());
     }
 
