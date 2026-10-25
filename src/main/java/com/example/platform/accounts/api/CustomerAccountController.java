@@ -1,5 +1,6 @@
 package com.example.platform.accounts.api;
 
+import java.time.LocalDate;
 import java.util.UUID;
 
 import com.example.platform.accounts.application.CustomerAccountLedgerMappingService;
@@ -9,6 +10,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -55,9 +57,11 @@ public class CustomerAccountController {
 
     @GetMapping("/{accountId}/transactions")
     public CustomerAccountStatementResponse transactions(@PathVariable UUID accountId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
             @RequestParam(defaultValue = "0") @Min(0) @Max(100_000) int page,
             @RequestParam(defaultValue = "50") @Min(1) @Max(100) int size) {
-        return CustomerAccountStatementResponse.from(accounts.readStatement(accountId, page, size));
+        return CustomerAccountStatementResponse.from(accounts.readStatement(accountId, fromDate, toDate, page, size));
     }
 
     @PostMapping("/{accountId}/activate")

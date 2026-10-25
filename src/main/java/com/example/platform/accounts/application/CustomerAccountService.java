@@ -2,6 +2,8 @@ package com.example.platform.accounts.application;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -116,14 +118,27 @@ public class CustomerAccountService {
     }
 
     @Transactional(readOnly = true)
-    public CustomerAccountStatementPage readStatement(UUID accountId, int page, int size) {
+    public CustomerAccountStatementPage readStatement(UUID accountId, LocalDate fromDate, LocalDate toDate,
+            int page, int size) {
         if (page < 0 || size < 1 || size > 100) {
             throw badRequest("CUSTOMER_ACCOUNT_REQUEST_INVALID", "error.accounts.request_invalid");
         }
+        if ((fromDate == null) != (toDate == null) || (fromDate != null && fromDate.isAfter(toDate))) {
+            throw badRequest("CUSTOMER_ACCOUNT_STATEMENT_PERIOD_INVALID",
+                    "error.accounts.statement_period_invalid");
+        }
         CustomerAccountRecord account = requireAccount(accountId, false);
         requireAccountRead(account, "accounts:read:own", "accounts:read:any", false);
-        return new CustomerAccountStatementPage(accounts.findStatementPage(account.accountId(), page, size),
-                accounts.countStatementEntries(account.accountId()), page, size);
+        Instant fromInclusive = fromDate == null ? null : fromDate.atStartOfDay(ZoneOffset.UTC).toInstant();
+        Instant toExclusive = toDate == null ? null : toDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
+        BigDecimal openingBalance = fromInclusive == null ? null
+                : accounts.statementBalanceBefore(account.accountId(), fromInclusive);
+        BigDecimal closingBalance = toExclusive == null ? null
+                : accounts.statementBalanceAt(account.accountId(), toExclusive);
+        return new CustomerAccountStatementPage(
+                accounts.findStatementPage(account.accountId(), fromInclusive, toExclusive, page, size),
+                accounts.countStatementEntries(account.accountId(), fromInclusive, toExclusive), page, size,
+                fromDate, toDate, openingBalance, closingBalance);
     }
 
     @Transactional

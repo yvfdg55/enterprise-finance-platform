@@ -3,9 +3,12 @@ package com.example.platform.accounts.persistence;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.math.BigDecimal;
 
 import com.example.platform.accounts.domain.CustomerAccountLedgerMappingRecord;
 import com.example.platform.accounts.domain.CustomerAccountLedgerMovementRecord;
@@ -97,33 +100,72 @@ public class CustomerAccountRepository {
                 """, movementMapper(), entryId).stream().findFirst();
     }
 
-    public List<CustomerAccountStatementEntry> findStatementPage(UUID accountId, int page, int size) {
+    public List<CustomerAccountStatementEntry> findStatementPage(UUID accountId, Instant fromInclusive,
+            Instant toExclusive, int page, int size) {
         long offset = (long) page * size;
-        return jdbc.query("""
+        StringBuilder sql = new StringBuilder("""
                 SELECT m.movement_id, m.ledger_entry_id, m.reversal_of_movement_id, m.currency_code,
                        m.side, m.amount, e.posted_at, e.source_code, e.reason_code, e.reversal_of_entry_id
                 FROM customer_account_ledger_movements m
                 JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
                 WHERE m.account_id = ? AND e.status IN ('POSTED', 'REVERSED')
-                ORDER BY e.posted_at DESC, m.movement_id DESC
-                LIMIT ? OFFSET ?
-                """, (rs, row) -> new CustomerAccountStatementEntry(
+                """);
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(accountId);
+        if (fromInclusive != null) {
+            sql.append(" AND e.posted_at >= ?");
+            parameters.add(Timestamp.from(fromInclusive));
+        }
+        if (toExclusive != null) {
+            sql.append(" AND e.posted_at < ?");
+            parameters.add(Timestamp.from(toExclusive));
+        }
+        sql.append(" ORDER BY e.posted_at DESC, m.movement_id DESC LIMIT ? OFFSET ?");
+        parameters.add(size);
+        parameters.add(offset);
+        return jdbc.query(sql.toString(), (rs, row) -> new CustomerAccountStatementEntry(
                         rs.getObject("movement_id", UUID.class), rs.getObject("ledger_entry_id", UUID.class),
                         rs.getObject("reversal_of_movement_id", UUID.class), rs.getString("currency_code"),
                         rs.getString("side"), rs.getBigDecimal("amount"), rs.getTimestamp("posted_at").toInstant(),
                         rs.getString("source_code"), rs.getString("reason_code"),
                         rs.getObject("reversal_of_entry_id", UUID.class)),
-                accountId, size, offset);
+                parameters.toArray());
     }
 
-    public long countStatementEntries(UUID accountId) {
-        Long count = jdbc.queryForObject("""
+    public long countStatementEntries(UUID accountId, Instant fromInclusive, Instant toExclusive) {
+        StringBuilder sql = new StringBuilder("""
                 SELECT COUNT(*)
                 FROM customer_account_ledger_movements m
                 JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
                 WHERE m.account_id = ? AND e.status IN ('POSTED', 'REVERSED')
-                """, Long.class, accountId);
+                """);
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(accountId);
+        if (fromInclusive != null) {
+            sql.append(" AND e.posted_at >= ?");
+            parameters.add(Timestamp.from(fromInclusive));
+        }
+        if (toExclusive != null) {
+            sql.append(" AND e.posted_at < ?");
+            parameters.add(Timestamp.from(toExclusive));
+        }
+        Long count = jdbc.queryForObject(sql.toString(), Long.class, parameters.toArray());
         return count == null ? 0 : count;
+    }
+
+    public BigDecimal statementBalanceBefore(UUID accountId, Instant instant) {
+        return statementBalanceAt(accountId, instant);
+    }
+
+    public BigDecimal statementBalanceAt(UUID accountId, Instant exclusiveUpperBound) {
+        BigDecimal balance = jdbc.queryForObject("""
+                SELECT COALESCE(SUM(CASE WHEN m.side = 'CREDIT' THEN m.amount ELSE -m.amount END), 0)
+                FROM customer_account_ledger_movements m
+                JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
+                WHERE m.account_id = ? AND e.status IN ('POSTED', 'REVERSED')
+                  AND e.posted_at < ?
+                """, BigDecimal.class, accountId, Timestamp.from(exclusiveUpperBound));
+        return balance == null ? BigDecimal.ZERO : balance;
     }
 
     public int insertMovement(CustomerAccountLedgerMovementRecord movement) {

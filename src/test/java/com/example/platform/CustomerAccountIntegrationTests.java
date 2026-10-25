@@ -13,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -349,6 +351,61 @@ class CustomerAccountIntegrationTests {
         mockMvc.perform(get("/api/accounts/{id}/transactions", account.accountId())
                         .with(authentication(authenticationFor(otherUser))))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void accountTransactionsEndpointFiltersInclusiveDatesAndCalculatesBalancesAcrossAllPages() throws Exception {
+        UUID ownerId = actor(OWNER_AUTHORITIES);
+        UUID approverId = actor(APPROVER_AUTHORITIES);
+        UUID profileId = createIndividualProfile(ownerId);
+        UUID openRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_OPEN", profileId, "ACCOUNT_OPEN");
+        setActor(approverId);
+        workflows.approve(openRequestId, "OPEN_APPROVED");
+        setActor(ownerId);
+        var account = accounts.open(profileId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
+        UUID activationRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_ACTIVATE",
+                account.accountId(), "ACCOUNT_ACTIVATE");
+        setActor(approverId);
+        workflows.approve(activationRequestId, "ACTIVATE_APPROVED");
+        insertVerifiedKycCase(profileId, ownerId);
+        setActor(approverId);
+        accounts.activate(account.accountId(), activationRequestId, "KYC_VERIFIED");
+
+        setActor(platformActorId);
+        var firstFunding = postFunding(account.accountId(), "statement-period-first-" + UUID.randomUUID());
+        journals.reversePostedEntry(firstFunding.entryId(), "STATEMENT_PERIOD_REVERSAL",
+                "statement-period-reversal-" + UUID.randomUUID());
+        postFunding(account.accountId(), "statement-period-second-" + UUID.randomUUID());
+
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        mockMvc.perform(get("/api/accounts/{id}/transactions", account.accountId())
+                        .param("fromDate", today.toString()).param("toDate", today.toString())
+                        .param("page", "0").param("size", "1")
+                        .with(authentication(authenticationFor(ownerId))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fromDate").value(today.toString()))
+                .andExpect(jsonPath("$.toDate").value(today.toString()))
+                .andExpect(jsonPath("$.totalElements").value(3))
+                .andExpect(jsonPath("$.openingBalance").value(0))
+                .andExpect(jsonPath("$.closingBalance").value(25))
+                .andExpect(jsonPath("$.hasNext").value(true))
+                .andExpect(jsonPath("$.entries.length()").value(1));
+
+        LocalDate tomorrow = today.plusDays(1);
+        mockMvc.perform(get("/api/accounts/{id}/transactions", account.accountId())
+                        .param("fromDate", tomorrow.toString()).param("toDate", tomorrow.toString())
+                        .with(authentication(authenticationFor(ownerId))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0))
+                .andExpect(jsonPath("$.openingBalance").value(25))
+                .andExpect(jsonPath("$.closingBalance").value(25))
+                .andExpect(jsonPath("$.entries.length()").value(0));
+
+        mockMvc.perform(get("/api/accounts/{id}/transactions", account.accountId())
+                        .param("fromDate", tomorrow.toString()).param("toDate", today.toString())
+                        .with(authentication(authenticationFor(ownerId))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CUSTOMER_ACCOUNT_STATEMENT_PERIOD_INVALID"));
     }
 
     private UUID createIndividualProfile(UUID ownerId) {
