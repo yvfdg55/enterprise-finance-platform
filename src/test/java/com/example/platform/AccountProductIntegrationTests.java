@@ -182,6 +182,31 @@ class AccountProductIntegrationTests {
     }
 
     @Test
+    void configuresChannelLimitWhileDraftAndFreezesItAfterActivation() {
+        actor(Set.of("accounts:products:create"));
+        AccountProductRecord product = products.create(code(), AccountProductType.CURRENT_ACCOUNT,
+                "Current", "جاري", null, null, null, null);
+
+        actor(Set.of("accounts:products:update"));
+        var limit = products.configureChannelLimit(product.productId(), "MOBILE", null, "DEBIT",
+                null, new BigDecimal("250.00"), 3);
+        assertEquals("MOBILE", limit.channelCode());
+        assertEquals("DEBIT", limit.operationType());
+        assertEquals(3, limit.dailyTransactionCountLimit());
+        assertThrows(CustomerAccountException.class, () -> products.configureChannelLimit(product.productId(),
+                "MOBILE", null, "DEBIT", null, BigDecimal.ONE, 1));
+
+        products.addCurrency(product.productId(), CURRENCY);
+        actor(Set.of("accounts:products:activate"));
+        products.activate(product.productId());
+        actor(Set.of("accounts:products:update"));
+        CustomerAccountException immutable = assertThrows(CustomerAccountException.class,
+                () -> products.configureChannelLimit(product.productId(), "ATM", null, "ANY",
+                        BigDecimal.TEN, null, null));
+        assertEquals("ACCOUNT_PRODUCT_IMMUTABLE", immutable.code());
+    }
+
+    @Test
     void recordsCreationCurrencyAndLifecycleAuditEvents() {
         actor(Set.of("accounts:products:create"));
         AccountProductRecord product = products.create(code(), AccountProductType.CURRENT_ACCOUNT,

@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.example.platform.accounts.product.domain.AccountProductRecord;
+import com.example.platform.accounts.product.domain.AccountProductChannelLimitRecord;
 import com.example.platform.accounts.product.domain.AccountProductStatus;
 import com.example.platform.accounts.product.domain.AccountProductType;
 import com.example.platform.customer.domain.CustomerType;
@@ -187,6 +188,38 @@ public class AccountProductRepository {
                 SET status = 'SUSPENDED', updated_at = ?
                 WHERE product_id = ? AND status = 'ACTIVE'
                 """, timestamp(updatedAt), productId);
+    }
+
+    public void insertChannelLimit(AccountProductChannelLimitRecord limit) {
+        jdbc.update("""
+                INSERT INTO account_product_channel_branch_limits(
+                    limit_id, product_id, channel_code, branch_id, operation_type,
+                    daily_credit_limit, daily_debit_limit, daily_transaction_count_limit,
+                    created_by_user_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, limit.limitId(), limit.productId(), limit.channelCode(), limit.branchId(), limit.operationType(),
+                limit.dailyCreditLimit(), limit.dailyDebitLimit(), limit.dailyTransactionCountLimit(),
+                limit.createdByUserId(), timestamp(limit.createdAt()), timestamp(limit.updatedAt()));
+    }
+
+    public List<AccountProductChannelLimitRecord> findChannelLimits(UUID productId) {
+        return jdbc.query("""
+                SELECT limit_id, product_id, channel_code, branch_id, operation_type,
+                       daily_credit_limit, daily_debit_limit, daily_transaction_count_limit,
+                       created_by_user_id, created_at, updated_at
+                FROM account_product_channel_branch_limits
+                WHERE product_id = ? ORDER BY channel_code, branch_id NULLS LAST, operation_type
+                """, (rs, row) -> mapChannelLimit(rs), productId);
+    }
+
+    private static AccountProductChannelLimitRecord mapChannelLimit(ResultSet rs) throws SQLException {
+        return new AccountProductChannelLimitRecord(rs.getObject("limit_id", UUID.class),
+                rs.getObject("product_id", UUID.class), rs.getString("channel_code"),
+                rs.getObject("branch_id", UUID.class), rs.getString("operation_type"),
+                rs.getBigDecimal("daily_credit_limit"), rs.getBigDecimal("daily_debit_limit"),
+                rs.getObject("daily_transaction_count_limit", Integer.class),
+                rs.getObject("created_by_user_id", UUID.class), rs.getTimestamp("created_at").toInstant(),
+                rs.getTimestamp("updated_at").toInstant());
     }
 
     private static List<AccountProductRecord> aggregate(List<AccountProductRecord> rows) {

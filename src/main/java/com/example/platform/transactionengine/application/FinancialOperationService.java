@@ -159,6 +159,8 @@ public class FinancialOperationService {
                         "error.transaction_engine.insufficient_available");
             }
             FinancialOperationResult result = work.execute(new FinancialOperationContext(operation, snapshot));
+            balances.assertChannelBranchLimits(operation.customerAccountId(), operation.channelCode(),
+                    result == null ? null : result.ledgerEntryId());
             validateResult(operation, result);
             if (operations.markCompleted(operationId, result.ledgerEntryId(), result.reservationId(), result.resultCode()) != 1) {
                 throw conflict("TRANSACTION_OPERATION_STATE_INVALID", "error.transaction_engine.state_invalid");

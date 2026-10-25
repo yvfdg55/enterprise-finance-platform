@@ -83,6 +83,16 @@ public class AccountProductController {
                 request.dailyDebitLimit(), request.dailyTransactionCountLimit()));
     }
 
+    @PostMapping("/{productId}/channel-limits")
+    @PreAuthorize("hasAuthority('accounts:products:update')")
+    public com.example.platform.accounts.product.domain.AccountProductChannelLimitRecord configureChannelLimit(
+            @PathVariable UUID productId,
+            @Valid @RequestBody ConfigureAccountProductChannelLimitRequest request) {
+        return products.configureChannelLimit(productId, request.channelCode(), request.branchId(),
+                request.operationType(), request.dailyCreditLimit(), request.dailyDebitLimit(),
+                request.dailyTransactionCountLimit());
+    }
+
     @PutMapping("/{productId}/eligibility")
     @PreAuthorize("hasAuthority('accounts:products:eligibility:update')")
     public AccountProductResponse updateEligibility(@PathVariable UUID productId,

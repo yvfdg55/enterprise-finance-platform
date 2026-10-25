@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import com.example.platform.accounts.domain.CustomerAccountException;
 import com.example.platform.accounts.product.domain.AccountProductRecord;
+import com.example.platform.accounts.product.domain.AccountProductChannelLimitRecord;
 import com.example.platform.accounts.product.domain.AccountProductStatus;
 import com.example.platform.accounts.product.domain.AccountProductType;
 import com.example.platform.accounts.product.persistence.AccountProductRepository;
@@ -230,6 +231,36 @@ public class AccountProductService {
                 AccountProductStatus.SUSPENDED.name(), AuditOutcome.SUCCESS, "PRODUCT_SUSPENDED",
                 "ACCOUNT_PRODUCT_SUSPENDED"));
         return products.find(productId, false).orElseThrow(this::notFound);
+    }
+
+    @Transactional
+    public AccountProductChannelLimitRecord configureChannelLimit(UUID productId, String channelCode, UUID branchId,
+            String operationType, BigDecimal dailyCreditLimit, BigDecimal dailyDebitLimit,
+            Integer dailyTransactionCountLimit) {
+        UUID actorId = requireActor("accounts:products:update");
+        AccountProductRecord current = requireProduct(productId, true);
+        if (current.status() != AccountProductStatus.DRAFT || channelCode == null
+                || !channelCode.matches("[A-Z_]{3,20}") || operationType == null
+                || !operationType.matches("(CREDIT|DEBIT|ANY)")
+                || (dailyCreditLimit == null && dailyDebitLimit == null && dailyTransactionCountLimit == null)
+                || (dailyCreditLimit != null && dailyCreditLimit.signum() < 0)
+                || (dailyDebitLimit != null && dailyDebitLimit.signum() < 0)
+                || (dailyTransactionCountLimit != null && dailyTransactionCountLimit < 0)) {
+            throw badRequest("ACCOUNT_PRODUCT_REQUEST_INVALID", "error.accounts.product_request_invalid");
+        }
+        Instant now = Instant.now();
+        AccountProductChannelLimitRecord limit = new AccountProductChannelLimitRecord(UUID.randomUUID(), productId,
+                channelCode, branchId, operationType, dailyCreditLimit, dailyDebitLimit,
+                dailyTransactionCountLimit, actorId, now, now);
+        try {
+            products.insertChannelLimit(limit);
+        } catch (DataIntegrityViolationException exception) {
+            throw conflict("ACCOUNT_PRODUCT_CHANNEL_LIMIT_CONFLICT", "error.accounts.channel_limit_conflict");
+        }
+        auditEvents.record(AuditEventDraft.user(actorId, "ACCOUNT_PRODUCT.CHANNEL_LIMIT_CONFIGURED", SOURCE,
+                productId, PRODUCT_SUBJECT, productId, null, current.status().name(), current.status().name(),
+                AuditOutcome.SUCCESS, "PRODUCT_CHANNEL_LIMIT_CONFIGURED", "ACCOUNT_PRODUCT_CHANNEL_LIMIT_CONFIGURED"));
+        return limit;
     }
 
     private AccountProductRecord requireProduct(UUID productId, boolean lock) {

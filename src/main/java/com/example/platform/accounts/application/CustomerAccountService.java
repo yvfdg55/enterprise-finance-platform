@@ -134,6 +134,7 @@ public class CustomerAccountService {
         try {
             accounts.insertAccount(record);
             accounts.insertProductSnapshot(snapshot(accountId, product, currencyCode, holder.customerType(), actorId, now));
+            accounts.insertProductChannelLimitSnapshots(accountId, productId, actorId, now);
         } catch (DataIntegrityViolationException exception) {
             throw conflict("CUSTOMER_ACCOUNT_OPEN_CONFLICT", "error.accounts.open_conflict");
         }

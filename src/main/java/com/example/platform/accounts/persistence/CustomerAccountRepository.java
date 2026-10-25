@@ -14,6 +14,7 @@ import com.example.platform.accounts.domain.CustomerAccountLedgerMappingRecord;
 import com.example.platform.accounts.domain.CustomerAccountLedgerMovementRecord;
 import com.example.platform.accounts.domain.CustomerAccountRecord;
 import com.example.platform.accounts.domain.CustomerAccountStatus;
+import com.example.platform.accounts.product.domain.AccountProductChannelLimitRecord;
 import com.example.platform.accounts.product.domain.CustomerAccountProductSnapshot;
 import com.example.platform.accounts.product.domain.AccountProductType;
 import com.example.platform.customer.domain.CustomerType;
@@ -97,6 +98,42 @@ public class CustomerAccountRepository {
                         rs.getBigDecimal("daily_debit_limit"), rs.getObject("daily_transaction_count_limit", Integer.class), rs.getString("currency_code"), CustomerType.valueOf(rs.getString("customer_type")),
                         rs.getTimestamp("captured_at").toInstant(),
                         rs.getObject("captured_by_user_id", UUID.class)), accountId).stream().findFirst();
+    }
+
+    public void insertProductChannelLimitSnapshots(UUID accountId, UUID productId, UUID actorId, Instant capturedAt) {
+        jdbc.update("""
+                INSERT INTO customer_account_product_channel_branch_limit_snapshots(
+                    snapshot_id, account_id, limit_id, product_id, channel_code, branch_id,
+                    operation_type, daily_credit_limit, daily_debit_limit, daily_transaction_count_limit,
+                    captured_at, captured_by_user_id)
+                SELECT gen_random_uuid(), ?, limit_id, product_id, channel_code, branch_id,
+                       operation_type, daily_credit_limit, daily_debit_limit, daily_transaction_count_limit,
+                       ?, ?
+                FROM account_product_channel_branch_limits
+                WHERE product_id = ?
+                """, accountId, Timestamp.from(capturedAt), actorId, productId);
+    }
+
+    public List<AccountProductChannelLimitRecord> findProductChannelLimitSnapshots(UUID accountId,
+            String channelCode, UUID branchId, String operationType) {
+        return jdbc.query("""
+                SELECT snapshot_id AS limit_id, product_id, channel_code, branch_id, operation_type,
+                       daily_credit_limit, daily_debit_limit, daily_transaction_count_limit,
+                       captured_by_user_id AS created_by_user_id, captured_at AS created_at,
+                       captured_at AS updated_at
+                FROM customer_account_product_channel_branch_limit_snapshots
+                WHERE account_id = ? AND channel_code = ?
+                  AND (branch_id = ? OR branch_id IS NULL)
+                  AND operation_type IN (?, 'ANY')
+                ORDER BY (branch_id IS NULL), (operation_type = 'ANY')
+                """, (rs, row) -> new AccountProductChannelLimitRecord(
+                        rs.getObject("limit_id", UUID.class), rs.getObject("product_id", UUID.class),
+                        rs.getString("channel_code"), rs.getObject("branch_id", UUID.class),
+                        rs.getString("operation_type"), rs.getBigDecimal("daily_credit_limit"),
+                        rs.getBigDecimal("daily_debit_limit"),
+                        rs.getObject("daily_transaction_count_limit", Integer.class),
+                        rs.getObject("created_by_user_id", UUID.class), rs.getTimestamp("created_at").toInstant(),
+                        rs.getTimestamp("updated_at").toInstant()), accountId, channelCode, branchId, operationType);
     }
 
     public Optional<CustomerAccountRecord> findAccount(UUID accountId, boolean lock) {

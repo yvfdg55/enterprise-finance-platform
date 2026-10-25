@@ -15,6 +15,7 @@ import com.example.platform.accounts.domain.CustomerAccountException;
 import com.example.platform.accounts.domain.CustomerAccountRecord;
 import com.example.platform.accounts.domain.CustomerAccountStatus;
 import com.example.platform.accounts.persistence.CustomerAccountRepository;
+import com.example.platform.accounts.product.domain.AccountProductChannelLimitRecord;
 import com.example.platform.audit.application.AuditEventService;
 import com.example.platform.audit.domain.AuditEventDraft;
 import com.example.platform.audit.domain.AuditOutcome;
@@ -255,6 +256,44 @@ public class CustomerAccountBalanceService implements CustomerAccountBalanceHold
         });
         if (snapshot.availableBalance().signum() < 0) {
             throw conflict("BALANCE_POSTING_EXCEEDS_AVAILABLE", "error.balance.posting_exceeds_available");
+        }
+    }
+
+    /** Applies all applicable channel/branch rules; the most specific rule cannot weaken the general rule. */
+    @Transactional
+    public void assertChannelBranchLimits(UUID accountId, String channelCode, UUID postedLedgerEntryId) {
+        CustomerAccountRecord account = requireAccount(accountId, true);
+        if (channelCode == null || postedLedgerEntryId == null) {
+            return;
+        }
+        LedgerAccountPostingSnapshot line = ledger.findAccountLine(postedLedgerEntryId,
+                account.ledgerControlAccountId()).orElseThrow(() ->
+                conflict("BALANCE_LIMIT_CONTEXT_INVALID", "error.balance.limit_context_invalid"));
+        String operationType = line.side().name();
+        var rules = accounts.findProductChannelLimitSnapshots(accountId, channelCode,
+                account.currentBranchId(), operationType);
+        if (rules.isEmpty()) {
+            return;
+        }
+        Instant dayStart = LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toInstant();
+        Instant dayEnd = dayStart.plusSeconds(86_400);
+        int count = ledger.customerAccountDailyPostedTransactionCount(accountId, account.baseCurrency(),
+                dayStart, dayEnd);
+        for (AccountProductChannelLimitRecord rule : rules) {
+            if (rule.dailyCreditLimit() != null
+                    && ledger.customerAccountDailyPostedAmount(accountId, account.baseCurrency(), LedgerLineSide.CREDIT,
+                            dayStart, dayEnd).compareTo(rule.dailyCreditLimit()) > 0) {
+                throw conflict("BALANCE_CHANNEL_CREDIT_LIMIT_EXCEEDED", "error.balance.channel_credit_limit_exceeded");
+            }
+            if (rule.dailyDebitLimit() != null
+                    && ledger.customerAccountDailyPostedAmount(accountId, account.baseCurrency(), LedgerLineSide.DEBIT,
+                            dayStart, dayEnd).compareTo(rule.dailyDebitLimit()) > 0) {
+                throw conflict("BALANCE_CHANNEL_DEBIT_LIMIT_EXCEEDED", "error.balance.channel_debit_limit_exceeded");
+            }
+            if (rule.dailyTransactionCountLimit() != null && count > rule.dailyTransactionCountLimit()) {
+                throw conflict("BALANCE_CHANNEL_TRANSACTION_COUNT_LIMIT_EXCEEDED",
+                        "error.balance.channel_transaction_count_limit_exceeded");
+            }
         }
     }
 
