@@ -51,6 +51,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -195,6 +196,32 @@ class FinancialOperationEngineIntegrationTests {
     }
 
     @Test
+    void persistedCompletionIsAuthoritativeWhenTheClientRetriesTheSameRequest() {
+        FinancialOperationCommand command = command("engine-ambiguous-replay-" + UUID.randomUUID(),
+                new BigDecimal("5.00"), true);
+        FinancialOperationRecord initiated = operations.initiate(command);
+        FinancialOperationRecord committed = operations.execute(initiated.operationId(), this::postAndCapture);
+
+        // The returned acknowledgement is deliberately ignored; the database state is re-read instead.
+        FinancialOperationRecord persisted = operations.get(initiated.operationId());
+        FinancialOperationRecord replay = operations.initiate(command);
+
+        assertEquals(FinancialOperationStatus.COMPLETED, persisted.status());
+        assertEquals(committed.operationId(), persisted.operationId());
+        assertEquals(committed.operationId(), replay.operationId());
+        assertEquals(FinancialOperationStatus.COMPLETED, replay.status());
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries
+                WHERE entry_id = ? AND status = 'POSTED'
+                """, Integer.class, committed.ledgerEntryId()));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_balance_reservations
+                WHERE source_type = 'TRANSACTION_ENGINE' AND source_id = ? AND status = 'CAPTURED'
+                """, Integer.class, initiated.operationId()));
+        assertEquals(20, balances.readBalance(accountId).availableBalance().intValue());
+    }
+
+    @Test
     void failedLocalWorkRollsBackLedgerAndReservationAndCanBeRecoveredAsANewLinkedOperation() {
         FinancialOperationCommand command = command("engine-fail-" + UUID.randomUUID(), new BigDecimal("4.00"), true);
         FinancialOperationRecord failedStart = operations.initiate(command);
@@ -223,6 +250,196 @@ class FinancialOperationEngineIntegrationTests {
         FinancialOperationRecord completed = operations.execute(recovery.operationId(), this::postAndCapture);
         assertEquals(FinancialOperationStatus.COMPLETED, completed.status());
         assertEquals(FinancialOperationStatus.FAILED, operations.get(failed.operationId()).status());
+    }
+
+    @Test
+    void abruptWorkerFailureRollsBackAndAllowsDeterministicRetry() {
+        FinancialOperationRecord operation = operations.initiate(
+                command("engine-abrupt-failure-" + UUID.randomUUID(), new BigDecimal("4.00"), true));
+
+        assertThrows(AssertionError.class, () -> operations.execute(operation.operationId(), context -> {
+            postAndCapture(context);
+            throw new AssertionError("simulated worker abort before commit");
+        }));
+
+        FinancialOperationRecord afterAbort = operations.get(operation.operationId());
+        assertEquals(FinancialOperationStatus.INITIATED, afterAbort.status());
+        assertNull(afterAbort.ledgerEntryId());
+        assertNull(afterAbort.reservationId());
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries
+                WHERE source_code = 'CUSTOMER_ACCOUNT' AND source_id = ? AND reason_code = 'TX_ENGINE_EXEC'
+                """, Integer.class, accountId));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_balance_reservations
+                WHERE source_type = 'TRANSACTION_ENGINE' AND source_id = ?
+                """, Integer.class, operation.operationId()));
+
+        FinancialOperationRecord retried = operations.execute(operation.operationId(), this::postAndCapture);
+        assertEquals(FinancialOperationStatus.COMPLETED, retried.status());
+        assertNotNull(retried.ledgerEntryId());
+        assertNotNull(retried.reservationId());
+    }
+
+    @Test
+    void competingFundedOperationsCannotSpendTheSameAvailableBalanceTwice() throws Exception {
+        FinancialOperationRecord first = operations.initiate(
+                command("engine-funds-race-first-" + UUID.randomUUID(), new BigDecimal("15.00"), true));
+        FinancialOperationRecord second = operations.initiate(
+                command("engine-funds-race-second-" + UUID.randomUUID(), new BigDecimal("15.00"), true));
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        FinancialOperationRecord firstResult;
+        FinancialOperationRecord secondResult;
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var firstAttempt = executor.submit(() -> concurrentExecute(first.operationId(), this::postAndCapture,
+                    ready, start));
+            var secondAttempt = executor.submit(() -> concurrentExecute(second.operationId(), this::postAndCapture,
+                    ready, start));
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            firstResult = firstAttempt.get(15, TimeUnit.SECONDS);
+            secondResult = secondAttempt.get(15, TimeUnit.SECONDS);
+
+            assertEquals(1, List.of(firstResult, secondResult).stream()
+                    .filter(result -> result.status() == FinancialOperationStatus.COMPLETED).count());
+            assertEquals(1, List.of(firstResult, secondResult).stream()
+                    .filter(result -> result.status() == FinancialOperationStatus.FAILED).count());
+        }
+
+        FinancialOperationRecord completed = firstResult.status() == FinancialOperationStatus.COMPLETED
+                ? firstResult : secondResult;
+        FinancialOperationRecord failed = firstResult.status() == FinancialOperationStatus.FAILED
+                ? firstResult : secondResult;
+        assertEquals(FinancialOperationStatus.COMPLETED, completed.status());
+        assertEquals(FinancialOperationStatus.FAILED, failed.status());
+        assertNotNull(completed.ledgerEntryId());
+        assertNotNull(completed.reservationId());
+        assertNull(failed.ledgerEntryId());
+        assertNull(failed.reservationId());
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries
+                WHERE entry_id = ? AND status = 'POSTED' AND source_code = 'CUSTOMER_ACCOUNT'
+                  AND source_id = ?
+                """, Integer.class, completed.ledgerEntryId(), accountId));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_ledger_movements WHERE ledger_entry_id = ?
+                """, Integer.class, completed.ledgerEntryId()));
+        assertEquals("CAPTURED", jdbc.queryForObject("""
+                SELECT status FROM customer_account_balance_reservations WHERE reservation_id = ?
+                """, String.class, completed.reservationId()));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_balance_reservations
+                WHERE source_type = 'TRANSACTION_ENGINE' AND source_id = ?
+                """, Integer.class, failed.operationId()));
+        assertEquals(10, balances.readBalance(accountId).availableBalance().intValue());
+        assertEquals(3, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM audit_events WHERE operation_id = ?
+                  AND event_type IN ('TRANSACTION_OPERATION.INITIATED',
+                                     'TRANSACTION_OPERATION.PROCESSING',
+                                     'TRANSACTION_OPERATION.COMPLETED')
+                """, Integer.class, completed.operationId()));
+        assertEquals(3, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM audit_events WHERE operation_id = ?
+                  AND event_type IN ('TRANSACTION_OPERATION.INITIATED',
+                                     'TRANSACTION_OPERATION.PROCESSING',
+                                     'TRANSACTION_OPERATION.FAILED')
+                """, Integer.class, failed.operationId()));
+    }
+
+    @Test
+    void failureAfterCaptureRollsBackOperationLedgerMovementReservationAndCompletionAudit() {
+        FinancialOperationRecord started = operations.initiate(
+                command("engine-capture-failure-" + UUID.randomUUID(), new BigDecimal("5.00"), true));
+
+        FinancialOperationRecord failed = operations.execute(started.operationId(), context -> {
+            postAndCapture(context);
+            throw new IllegalStateException("deterministic failure after capture");
+        });
+
+        assertEquals(FinancialOperationStatus.FAILED, failed.status());
+        assertEquals("OPERATION_EXECUTION_FAILED", failed.failureCode());
+        assertNull(failed.ledgerEntryId());
+        assertNull(failed.reservationId());
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries
+                WHERE source_code = 'CUSTOMER_ACCOUNT' AND source_id = ? AND reason_code = 'TX_ENGINE_EXEC'
+                """, Integer.class, accountId));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_ledger_movements m
+                JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
+                WHERE e.source_code = 'CUSTOMER_ACCOUNT' AND e.source_id = ? AND e.reason_code = 'TX_ENGINE_EXEC'
+                """, Integer.class, accountId));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_balance_reservations
+                WHERE source_type = 'TRANSACTION_ENGINE' AND source_id = ?
+                """, Integer.class, failed.operationId()));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM audit_events WHERE operation_id = ?
+                  AND event_type = 'TRANSACTION_OPERATION.COMPLETED'
+                """, Integer.class, failed.operationId()));
+        assertEquals(3, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM audit_events WHERE operation_id = ?
+                  AND event_type IN ('TRANSACTION_OPERATION.INITIATED',
+                                     'TRANSACTION_OPERATION.PROCESSING',
+                                     'TRANSACTION_OPERATION.FAILED')
+                """, Integer.class, failed.operationId()));
+        assertEquals(25, balances.readBalance(accountId).availableBalance().intValue());
+    }
+
+    @Test
+    void concurrentRecoveryAttemptsCreateAtMostOneLinkedRecovery() throws Exception {
+        FinancialOperationRecord failed = failedOperationForRecoveryEquivalence();
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> concurrentRecoveryAttempt(failed, ready, start));
+            var second = executor.submit(() -> concurrentRecoveryAttempt(failed, ready, start));
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            List<String> results = List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS));
+            assertEquals(1, results.stream().filter("SUCCESS"::equals).count());
+            assertEquals(1, results.stream()
+                    .filter("TRANSACTION_OPERATION_IDEMPOTENCY_CONFLICT"::equals).count());
+        }
+
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM transaction_engine_operations
+                WHERE recovery_of_operation_id = ?
+                """, Integer.class, failed.operationId()));
+        UUID recoveryId = jdbc.queryForObject("""
+                SELECT operation_id FROM transaction_engine_operations
+                WHERE recovery_of_operation_id = ?
+                """, UUID.class, failed.operationId());
+        FinancialOperationRecord recovery = operations.get(recoveryId);
+        assertEquals(FinancialOperationStatus.INITIATED, recovery.status());
+        assertEquals(FinancialOperationStatus.FAILED, operations.get(failed.operationId()).status());
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries
+                WHERE source_code = 'CUSTOMER_ACCOUNT' AND source_id = ? AND reason_code = 'TX_ENGINE_EXEC'
+                """, Integer.class, accountId));
+    }
+
+    @Test
+    void databaseRejectsRecoveryWithDifferentReferenceType() {
+        FinancialOperationRecord failed = failedOperationForRecoveryEquivalence();
+
+        assertRecoveryInsertRejected(failed, "DIFFERENT_REFERENCE", failed.referenceId(), true);
+    }
+
+    @Test
+    void databaseRejectsRecoveryWithDifferentReferenceId() {
+        FinancialOperationRecord failed = failedOperationForRecoveryEquivalence();
+
+        assertRecoveryInsertRejected(failed, failed.referenceType(), UUID.randomUUID(), true);
+    }
+
+    @Test
+    void databaseRejectsRecoveryWithDifferentAvailableFundsRequirement() {
+        FinancialOperationRecord failed = failedOperationForRecoveryEquivalence();
+
+        assertRecoveryInsertRejected(failed, failed.referenceType(), failed.referenceId(), false);
     }
 
     @Test
@@ -363,6 +580,28 @@ class FinancialOperationEngineIntegrationTests {
         }
     }
 
+    private String concurrentRecoveryAttempt(FinancialOperationRecord failed,
+            CountDownLatch ready, CountDownLatch start) throws Exception {
+        setActor(platformId);
+        ready.countDown();
+        if (!start.await(5, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("concurrent recovery test start timed out");
+        }
+        try {
+            FinancialOperationCommand recoveryCommand = new FinancialOperationCommand(
+                    failed.operationType(), failed.sourceType(), failed.sourceId(), failed.referenceType(),
+                    failed.referenceId(), failed.customerAccountId(), failed.amount(), failed.currencyCode(),
+                    failed.requiresAvailableFunds(), failed.requestFingerprint(),
+                    "engine-recovery-race-key-" + UUID.randomUUID());
+            operations.initiateRecovery(failed.operationId(), recoveryCommand);
+            return "SUCCESS";
+        } catch (FinancialOperationException exception) {
+            return exception.errorCode();
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
     private FinancialOperationCommand command(String key, BigDecimal amount, boolean requiresFunds) {
         return new FinancialOperationCommand("SYNTHETIC_INTERNAL_OPERATION", "TEST_REQUEST", UUID.randomUUID(),
                 "TEST_REFERENCE", UUID.randomUUID(), accountId, amount, CURRENCY, requiresFunds,
@@ -373,6 +612,45 @@ class FinancialOperationEngineIntegrationTests {
         return new FinancialOperationCommand(command.operationType(), command.sourceType(), command.sourceId(),
                 command.referenceType(), command.referenceId(), command.customerAccountId(), command.amount(),
                 command.currencyCode(), command.requiresAvailableFunds(), command.requestFingerprint(), newKey);
+    }
+
+    private FinancialOperationRecord failedOperationForRecoveryEquivalence() {
+        FinancialOperationRecord started = operations.initiate(
+                command("engine-recovery-equivalence-" + UUID.randomUUID(), new BigDecimal("1.00"), true));
+        return operations.execute(started.operationId(), context -> {
+            throw new IllegalStateException("expected recovery-equivalence failure");
+        });
+    }
+
+    private void assertRecoveryInsertRejected(FinancialOperationRecord failed, String referenceType,
+            UUID referenceId, boolean requiresAvailableFunds) {
+        UUID recoveryId = UUID.randomUUID();
+        String hash = UUID.randomUUID().toString().replace("-", "").repeat(2);
+        String requestHash = "d".repeat(64);
+
+        assertThrows(DataAccessException.class, () -> jdbc.update("""
+                INSERT INTO transaction_engine_operations(
+                    operation_id, operation_type, status, source_type, source_id, reference_type, reference_id,
+                    recovery_of_operation_id, customer_account_id, amount, currency_code, requires_available_funds,
+                    request_fingerprint, idempotency_key_hash, request_hash, created_by_user_id, attempt_count,
+                    created_at, updated_at)
+                VALUES (?, ?, 'INITIATED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, recoveryId, failed.operationType(), failed.sourceType(), failed.sourceId(), referenceType,
+                referenceId, failed.operationId(), failed.customerAccountId(), failed.amount(), failed.currencyCode(),
+                requiresAvailableFunds, failed.requestFingerprint(), hash, requestHash, platformId));
+
+        assertEquals(FinancialOperationStatus.FAILED, operations.get(failed.operationId()).status());
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM transaction_engine_operations WHERE operation_id = ?
+                """, Integer.class, recoveryId));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries WHERE source_code = 'CUSTOMER_ACCOUNT'
+                  AND source_id = ? AND reason_code = 'TX_ENGINE_EXEC'
+                """, Integer.class, failed.customerAccountId()));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_balance_reservations
+                WHERE source_type = 'TRANSACTION_ENGINE' AND source_id = ?
+                """, Integer.class, recoveryId));
     }
 
     private UUID createIndividualProfile(UUID userId) {

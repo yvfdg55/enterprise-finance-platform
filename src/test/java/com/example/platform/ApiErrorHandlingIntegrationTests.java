@@ -64,6 +64,27 @@ class ApiErrorHandlingIntegrationTests {
     }
 
     @Test
+    void validationErrorCodeIsStableAcrossSupportedLocales() throws Exception {
+        String invalidBody = "{\"text\":\" \",\"shortText\":\"ok\",\"email\":\"user@example.org\"}";
+        ApiErrorResponse english = objectMapper.readValue(mockMvc.perform(post("/__test/errors/validation")
+                        .header("Accept-Language", "en")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(invalidBody))
+                .andExpect(status().isBadRequest())
+                .andReturn().getResponse().getContentAsString(), ApiErrorResponse.class);
+        ApiErrorResponse arabic = objectMapper.readValue(mockMvc.perform(post("/__test/errors/validation")
+                        .header("Accept-Language", "ar")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(invalidBody))
+                .andExpect(status().isBadRequest())
+                .andReturn().getResponse().getContentAsString(), ApiErrorResponse.class);
+
+        assertEquals("VALIDATION_ERROR", english.code());
+        assertEquals(english.code(), arabic.code());
+        assertFalse(english.message().equals(arabic.message()));
+    }
+
+    @Test
     void validRequestPassesValidation() throws Exception {
         mockMvc.perform(post("/__test/errors/validation")
                         .contentType(MediaType.APPLICATION_JSON)

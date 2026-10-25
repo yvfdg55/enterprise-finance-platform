@@ -67,6 +67,26 @@ class LocalizationIntegrationTests {
                 .andExpect(content().string("Welcome to the platform."));
     }
 
+    @Test
+    void unsupportedLocaleFallsBackToEnglish() throws Exception {
+        mockMvc.perform(get("/__test/localized-message").header("Accept-Language", "fr-FR"))
+                .andExpect(status().isOk())
+                .andExpect(content().string("Welcome to the platform."));
+    }
+
+    @Test
+    void regionalArabicLocaleFallsBackToArabicLanguageBundle() throws Exception {
+        mockMvc.perform(get("/__test/localized-message").header("Accept-Language", "ar-EG"))
+                .andExpect(status().isOk())
+                .andExpect(content().string("مرحباً بك في المنصة."));
+    }
+
+    @Test
+    void missingTranslationFallsBackToStableMessageCode() {
+        assertEquals("app.missing.translation",
+                messageSource.getMessage("app.missing.translation", null, Locale.forLanguageTag("ar")));
+    }
+
     @RestController
     static class LocalizationProbeController {
 

@@ -210,6 +210,18 @@ class CustomerAccountIntegrationTests {
         assertEquals(1, jdbc.queryForObject("""
                 SELECT COUNT(*) FROM customer_account_ledger_movements WHERE account_id = ? AND ledger_entry_id = ?
                 """, Integer.class, account.accountId(), posted.entryId()));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM customer_account_ledger_movements m
+                JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
+                JOIN ledger_journal_lines l ON l.entry_id = e.entry_id
+                    AND l.account_id = (SELECT ledger_control_account_id FROM customer_accounts
+                                        WHERE account_id = m.account_id)
+                WHERE m.account_id = ? AND m.ledger_entry_id = ?
+                  AND e.status = 'POSTED' AND e.source_code = 'CUSTOMER_ACCOUNT'
+                  AND e.source_id = m.account_id AND e.currency_code = m.currency_code
+                  AND m.currency_code = l.currency_code AND m.side = l.side AND m.amount = l.amount
+                """, Integer.class, account.accountId(), posted.entryId()));
         assertEquals(new BigDecimal("25.00"), readBalanceAsOwner(account.accountId(), ownerId));
 
         UUID firstCloseRequest = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_CLOSE",
@@ -229,6 +241,24 @@ class CustomerAccountIntegrationTests {
         assertEquals(2, jdbc.queryForObject("""
                 SELECT COUNT(*) FROM customer_account_ledger_movements WHERE account_id = ?
                 """, Integer.class, account.accountId()));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM customer_account_ledger_movements reversal
+                JOIN customer_account_ledger_movements original
+                  ON original.movement_id = reversal.reversal_of_movement_id
+                JOIN ledger_journal_entries e ON e.entry_id = reversal.ledger_entry_id
+                JOIN ledger_journal_lines l ON l.entry_id = e.entry_id
+                    AND l.account_id = (SELECT ledger_control_account_id FROM customer_accounts
+                                        WHERE account_id = reversal.account_id)
+                WHERE reversal.account_id = ? AND original.ledger_entry_id = ?
+                  AND e.status = 'POSTED' AND e.source_code = 'LEDGER_REVERSAL'
+                  AND e.reversal_of_entry_id = original.ledger_entry_id
+                  AND e.source_id = original.ledger_entry_id
+                  AND reversal.currency_code = original.currency_code
+                  AND reversal.currency_code = l.currency_code
+                  AND reversal.amount = original.amount AND reversal.amount = l.amount
+                  AND reversal.side <> original.side
+                """, Integer.class, account.accountId(), posted.entryId()));
         assertEquals(BigDecimal.ZERO.setScale(2), readBalanceAsOwner(account.accountId(), ownerId));
 
         UUID finalCloseRequest = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_CLOSE",
