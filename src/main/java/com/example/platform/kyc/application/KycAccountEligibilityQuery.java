@@ -45,4 +45,15 @@ public class KycAccountEligibilityQuery {
                 """, Integer.class, customerProfileId);
         return eligible != null && eligible == 1;
     }
+
+    /** Compliance restriction check kept separate from KYC approval. */
+    @Transactional(readOnly = true)
+    public boolean hasAccountOpeningRestriction(UUID customerProfileId) {
+        Integer restricted = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM compliance_restrictions
+                WHERE customer_profile_id = ? AND status = 'ACTIVE'
+                  AND restriction_type IN ('ACCOUNT_OPENING', 'FULL_SERVICE')
+                """, Integer.class, customerProfileId);
+        return restricted != null && restricted > 0;
+    }
 }

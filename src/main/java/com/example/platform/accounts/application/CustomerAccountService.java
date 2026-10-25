@@ -371,6 +371,9 @@ public class CustomerAccountService {
         if (holder.identityStatus() != IdentityUserStatus.ACTIVE) {
             throw conflict("CUSTOMER_ACCOUNT_IDENTITY_INACTIVE", "error.accounts.identity_inactive");
         }
+        if (kycEligibility.hasAccountOpeningRestriction(account.customerProfileId())) {
+            throw conflict("CUSTOMER_ACCOUNT_COMPLIANCE_RESTRICTED", "error.accounts.compliance_restricted");
+        }
         if (!kycEligibility.hasCurrentApprovedCase(account.customerProfileId())) {
             throw conflict("CUSTOMER_ACCOUNT_KYC_NOT_APPROVED", "error.accounts.kyc_not_approved");
         }
