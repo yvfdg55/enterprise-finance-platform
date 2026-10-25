@@ -38,7 +38,7 @@ public class CustomerAccountController {
     public ResponseEntity<CustomerAccountOpeningResponse> open(
             @Valid @RequestBody OpenCustomerAccountRequest request) {
         var account = accounts.open(request.customerProfileId(), request.productId(), request.baseCurrency(),
-                request.approvedWorkflowRequestId(), request.reasonCode());
+                request.approvedWorkflowRequestId(), request.reasonCode(), request.openingBranchId());
         return ResponseEntity.status(HttpStatus.CREATED).body(new CustomerAccountOpeningResponse(
                 CustomerAccountResponse.from(account), request.approvedWorkflowRequestId()));
     }
@@ -90,6 +90,13 @@ public class CustomerAccountController {
             @Valid @RequestBody CustomerAccountActionRequest request) {
         return CustomerAccountResponse.from(accounts.close(accountId,
                 request.approvedWorkflowRequestId(), request.reasonCode()));
+    }
+
+    @PostMapping("/{accountId}/current-branch")
+    public CustomerAccountResponse changeCurrentBranch(@PathVariable UUID accountId,
+            @Valid @RequestBody ChangeCustomerAccountBranchRequest request) {
+        return CustomerAccountResponse.from(accounts.changeCurrentBranch(accountId,
+                request.currentBranchId(), request.reasonCode()));
     }
 
     @PostMapping("/ledger-mappings")

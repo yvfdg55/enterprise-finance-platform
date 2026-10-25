@@ -19,6 +19,8 @@ import com.example.platform.accounts.persistence.CustomerAccountRepository;
 import com.example.platform.audit.application.AuditEventService;
 import com.example.platform.audit.domain.AuditEventDraft;
 import com.example.platform.audit.domain.AuditOutcome;
+import com.example.platform.branch.domain.BankBranchStatus;
+import com.example.platform.branch.persistence.BankBranchRepository;
 import com.example.platform.customer.application.CustomerAccountHolderEligibility;
 import com.example.platform.customer.application.CustomerAccountEligibilityQuery;
 import com.example.platform.customer.domain.CustomerType;
@@ -42,6 +44,7 @@ public class CustomerAccountService {
     private static final Pattern CURRENCY = Pattern.compile("[A-Z]{3}");
     private static final Pattern REASON = Pattern.compile("[A-Z][A-Z0-9_-]{0,63}");
     private final CustomerAccountRepository accounts;
+    private final BankBranchRepository bankBranches;
     private final AccountProductRepository productCatalog;
     private final CustomerAccountBalanceHoldQuery balanceHolds;
     private final CustomerAccountEligibilityQuery customerEligibility;
@@ -53,6 +56,7 @@ public class CustomerAccountService {
 
     public CustomerAccountService(
             CustomerAccountRepository accounts,
+            BankBranchRepository bankBranches,
             AccountProductRepository productCatalog,
             CustomerAccountBalanceHoldQuery balanceHolds,
             CustomerAccountEligibilityQuery customerEligibility,
@@ -62,6 +66,7 @@ public class CustomerAccountService {
             LedgerAccountPostingQueryService ledger,
             AuditEventService auditEvents) {
         this.accounts = accounts;
+        this.bankBranches = bankBranches;
         this.productCatalog = productCatalog;
         this.balanceHolds = balanceHolds;
         this.customerEligibility = customerEligibility;
@@ -75,11 +80,23 @@ public class CustomerAccountService {
     @Transactional
     public CustomerAccountRecord open(UUID customerProfileId, UUID productId, String currencyCode,
             UUID approvedWorkflowRequestId, String reasonCode) {
+        return open(customerProfileId, productId, currencyCode, approvedWorkflowRequestId, reasonCode, null);
+    }
+
+    @Transactional
+    public CustomerAccountRecord open(UUID customerProfileId, UUID productId, String currencyCode,
+            UUID approvedWorkflowRequestId, String reasonCode, UUID openingBranchId) {
         UUID actorId = requireActor("accounts:open", false);
         validateReason(reasonCode);
         if (customerProfileId == null || productId == null || approvedWorkflowRequestId == null || currencyCode == null
                 || !CURRENCY.matcher(currencyCode).matches()) {
             throw badRequest("CUSTOMER_ACCOUNT_REQUEST_INVALID", "error.accounts.request_invalid");
+        }
+        if (openingBranchId != null) {
+            var openingBranch = bankBranches.find(openingBranchId, true);
+            if (openingBranch.isEmpty() || openingBranch.get().status() != BankBranchStatus.ACTIVE) {
+                throw conflict("CUSTOMER_ACCOUNT_BRANCH_INVALID", "error.accounts.branch_invalid");
+            }
         }
         AccountProductRecord product = productCatalog.find(productId, true).orElseThrow(() ->
                 notFound("ACCOUNT_PRODUCT_NOT_FOUND", "error.accounts.product_not_found"));
@@ -110,8 +127,9 @@ public class CustomerAccountService {
         UUID accountId = UUID.randomUUID();
         Instant now = Instant.now();
         CustomerAccountRecord record = new CustomerAccountRecord(accountId, accounts.nextAccountNumber(),
-                customerProfileId, holder.identityUserId(), holder.customerType(), productId, currencyCode,
-                mapping.ledgerControlAccountId(), CustomerAccountStatus.PENDING_ACTIVATION,
+                customerProfileId, holder.identityUserId(), holder.customerType(), productId,
+                openingBranchId, openingBranchId, currencyCode, mapping.ledgerControlAccountId(),
+                CustomerAccountStatus.PENDING_ACTIVATION,
                 approvedWorkflowRequestId, approvedWorkflowRequestId, actorId, now, now);
         try {
             accounts.insertAccount(record);
@@ -124,6 +142,29 @@ public class CustomerAccountService {
                 null, CustomerAccountStatus.PENDING_ACTIVATION.name(), AuditOutcome.SUCCESS,
                 reasonCode, "ACCOUNT_OPENED_PENDING"));
         return record;
+    }
+
+    @Transactional
+    public CustomerAccountRecord changeCurrentBranch(UUID accountId, UUID currentBranchId, String reasonCode) {
+        UUID actorId = requireActor("accounts:branch:change", false);
+        validateReason(reasonCode);
+        CustomerAccountRecord current = requireAccount(accountId, true);
+        if (current.status() == CustomerAccountStatus.CLOSED || current.currentBranchId() == null
+                || currentBranchId == null
+                || !bankBranches.find(currentBranchId, false)
+                        .map(branch -> branch.status() == BankBranchStatus.ACTIVE).orElse(false)) {
+            throw conflict("CUSTOMER_ACCOUNT_BRANCH_INVALID", "error.accounts.branch_invalid");
+        }
+        if (current.currentBranchId().equals(currentBranchId)) {
+            return current;
+        }
+        if (accounts.updateCurrentBranch(accountId, currentBranchId) != 1) {
+            throw conflict("CUSTOMER_ACCOUNT_BRANCH_CHANGE_CONFLICT", "error.accounts.branch_change_conflict");
+        }
+        auditEvents.record(AuditEventDraft.user(actorId, "ACCOUNT.CURRENT_BRANCH_CHANGED", "ACCOUNTS",
+                accountId, "CUSTOMER_ACCOUNT", accountId, currentBranchId, current.currentBranchId().toString(),
+                currentBranchId.toString(), AuditOutcome.SUCCESS, reasonCode, "ACCOUNT_CURRENT_BRANCH_CHANGED"));
+        return requireAccount(accountId, false);
     }
 
     @Transactional

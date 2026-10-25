@@ -11,5 +11,11 @@ public record OpenCustomerAccountRequest(
         @NotNull UUID productId,
         @NotBlank @Pattern(regexp = "[A-Z]{3}") String baseCurrency,
         @NotNull UUID approvedWorkflowRequestId,
-        @NotBlank @Pattern(regexp = "[A-Z][A-Z0-9_-]{0,63}") String reasonCode) {
+        @NotBlank @Pattern(regexp = "[A-Z][A-Z0-9_-]{0,63}") String reasonCode,
+        UUID openingBranchId) {
+
+    public OpenCustomerAccountRequest(UUID customerProfileId, UUID productId, String baseCurrency,
+            UUID approvedWorkflowRequestId, String reasonCode) {
+        this(customerProfileId, productId, baseCurrency, approvedWorkflowRequestId, reasonCode, null);
+    }
 }

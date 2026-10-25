@@ -23,6 +23,7 @@ import com.example.platform.accounts.api.OpenCustomerAccountRequest;
 import com.example.platform.accounts.application.CustomerAccountLedgerMappingService;
 import com.example.platform.accounts.application.CustomerAccountService;
 import com.example.platform.accounts.domain.CustomerAccountException;
+import com.example.platform.branch.application.BankBranchService;
 import com.example.platform.customer.domain.CustomerProfile;
 import com.example.platform.customer.domain.CustomerType;
 import com.example.platform.customer.persistence.CustomerProfileRepository;
@@ -70,9 +71,10 @@ class CustomerAccountIntegrationTests {
             "privacy:data:access:confidential", "privacy:data:access:highly_sensitive",
             "ledger:currency:policy:manage", "ledger:accounts:manage", "ledger:accounts:read",
             "ledger:entries:create", "ledger:entries:post", "ledger:entries:reverse",
-            "accounts:ledger-mappings:manage", "accounts:approve");
+            "accounts:ledger-mappings:manage", "accounts:approve", "branches:create", "branches:read",
+            "branches:activate");
     private static final Set<String> OWNER_AUTHORITIES = Set.of(
-            "workflow:requests:create", "accounts:open", "accounts:activate", "accounts:close",
+            "workflow:requests:create", "accounts:open", "accounts:activate", "accounts:close", "accounts:branch:change",
             "accounts:read:own", "accounts:balance:read:own",
             "customer:create:own", "privacy:data:access:confidential",
             "privacy:data:access:highly_sensitive");
@@ -88,6 +90,7 @@ class CustomerAccountIntegrationTests {
     @Autowired private IdentityUserDetailsService userDetails;
     @Autowired private CustomerProfileRepository profiles;
     @Autowired private CustomerAccountService accounts;
+    @Autowired private BankBranchService branches;
     @Autowired private CustomerAccountLedgerMappingService mappings;
     @Autowired private WorkflowService workflows;
     @Autowired private LedgerCurrencyPolicyService currencies;
@@ -183,6 +186,33 @@ class CustomerAccountIntegrationTests {
         assertEquals(defaultProductId, account.productId());
         assertEquals(defaultProductId, jdbc.queryForObject("SELECT product_id FROM customer_accounts WHERE account_id = ?",
                 UUID.class, account.accountId()));
+    }
+
+    @Test
+    void preservesOpeningBranchSeparatelyFromCurrentBranchWithoutFinancialChanges() {
+        UUID openingBranchId = createActiveBranch("OPENING");
+        UUID currentBranchId = createActiveBranch("CURRENT");
+        UUID ownerId = actor(OWNER_AUTHORITIES);
+        UUID profileId = createIndividualProfile(ownerId);
+        UUID openRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_OPEN", profileId, "ACCOUNT_OPEN");
+        setActor(platformActorId);
+        workflows.approve(openRequestId, "OPEN_APPROVED");
+        setActor(ownerId);
+
+        var account = accounts.open(profileId, defaultProductId, CURRENCY, openRequestId, "ACCOUNT_OPEN",
+                openingBranchId);
+        assertEquals(openingBranchId, account.openingBranchId());
+        assertEquals(openingBranchId, account.currentBranchId());
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM customer_account_ledger_movements WHERE account_id = ?",
+                Integer.class, account.accountId()));
+
+        var moved = accounts.changeCurrentBranch(account.accountId(), currentBranchId, "BRANCH_TRANSFER");
+        assertEquals(openingBranchId, moved.openingBranchId());
+        assertEquals(currentBranchId, moved.currentBranchId());
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM customer_account_ledger_movements WHERE account_id = ?",
+                Integer.class, account.accountId()));
     }
 
     @Test
@@ -484,6 +514,14 @@ class CustomerAccountIntegrationTests {
                 productId, CURRENCY);
         jdbc.update("UPDATE account_products SET status = 'ACTIVE' WHERE product_id = ?", productId);
         return productId;
+    }
+
+    private UUID createActiveBranch(String suffix) {
+        setActor(platformActorId);
+        String code = "TEST_" + suffix + "_" + UUID.randomUUID().toString().replace("-", "")
+                .substring(0, 12).toUpperCase();
+        var branch = branches.create(code, "Test Branch", "فرع اختبار", "Cairo", "القاهرة");
+        return branches.activate(branch.branchId()).branchId();
     }
 
     private UUID actor(Set<String> authorities) {

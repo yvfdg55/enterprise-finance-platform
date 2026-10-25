@@ -13,6 +13,8 @@ public record CustomerAccountResponse(
         UUID customerProfileId,
         CustomerType accountType,
         UUID productId,
+        UUID openingBranchId,
+        UUID currentBranchId,
         String baseCurrency,
         UUID ledgerControlAccountId,
         CustomerAccountStatus status,
@@ -22,7 +24,8 @@ public record CustomerAccountResponse(
 
     public static CustomerAccountResponse from(CustomerAccountRecord account) {
         return new CustomerAccountResponse(account.accountId(), account.accountNumber(),
-                account.customerProfileId(), account.accountType(), account.productId(), account.baseCurrency(),
+                account.customerProfileId(), account.accountType(), account.productId(), account.openingBranchId(),
+                account.currentBranchId(), account.baseCurrency(),
                 account.ledgerControlAccountId(), account.status(), account.openWorkflowRequestId(),
                 account.createdAt(), account.updatedAt());
     }

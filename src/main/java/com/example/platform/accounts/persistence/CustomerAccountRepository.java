@@ -57,11 +57,12 @@ public class CustomerAccountRepository {
     public void insertAccount(CustomerAccountRecord account) {
         jdbc.update("""
                 INSERT INTO customer_accounts(account_id, account_number, customer_profile_id, account_type,
-                    product_id, base_currency, ledger_control_account_id, status, open_workflow_request_id,
+                    product_id, opening_branch_id, current_branch_id, base_currency, ledger_control_account_id, status, open_workflow_request_id,
                     last_workflow_request_id, created_by_user_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, account.accountId(), account.accountNumber(), account.customerProfileId(),
-                account.accountType().name(), account.productId(), account.baseCurrency(), account.ledgerControlAccountId(),
+                account.accountType().name(), account.productId(), account.openingBranchId(), account.currentBranchId(),
+                account.baseCurrency(), account.ledgerControlAccountId(),
                 account.status().name(), account.openWorkflowRequestId(), account.lastWorkflowRequestId(),
                 account.createdByUserId(), Timestamp.from(account.createdAt()), Timestamp.from(account.updatedAt()));
     }
@@ -101,7 +102,8 @@ public class CustomerAccountRepository {
     public Optional<CustomerAccountRecord> findAccount(UUID accountId, boolean lock) {
         String sql = """
                 SELECT a.account_id, a.account_number, a.customer_profile_id, p.identity_user_id AS owner_identity_user_id,
-                       a.account_type, a.product_id, a.base_currency, a.ledger_control_account_id, a.status,
+                       a.account_type, a.product_id, a.opening_branch_id, a.current_branch_id, a.base_currency,
+                       a.ledger_control_account_id, a.status,
                        a.open_workflow_request_id, a.last_workflow_request_id, a.created_by_user_id,
                        a.created_at, a.updated_at
                 FROM customer_accounts a
@@ -132,6 +134,15 @@ public class CustomerAccountRepository {
                 SET product_id = ?
                 WHERE account_id = ? AND product_id IS NULL AND status = 'PENDING_ACTIVATION'
                 """, productId, accountId);
+    }
+
+    public int updateCurrentBranch(UUID accountId, UUID currentBranchId) {
+        jdbc.execute("SET LOCAL app.account_branch_change_authorized = 'true'");
+        return jdbc.update("""
+                UPDATE customer_accounts
+                SET current_branch_id = ?
+                WHERE account_id = ? AND current_branch_id IS NOT NULL AND status <> 'CLOSED'
+                """, currentBranchId, accountId);
     }
 
     public Optional<CustomerAccountLedgerMovementRecord> findMovementByLedgerEntry(UUID entryId) {
@@ -243,6 +254,7 @@ public class CustomerAccountRepository {
         return new CustomerAccountRecord(rs.getObject("account_id", UUID.class), rs.getString("account_number"),
                 rs.getObject("customer_profile_id", UUID.class), rs.getObject("owner_identity_user_id", UUID.class),
                 CustomerType.valueOf(rs.getString("account_type")), rs.getObject("product_id", UUID.class),
+                rs.getObject("opening_branch_id", UUID.class), rs.getObject("current_branch_id", UUID.class),
                 rs.getString("base_currency"),
                 rs.getObject("ledger_control_account_id", UUID.class),
                 CustomerAccountStatus.valueOf(rs.getString("status")),
