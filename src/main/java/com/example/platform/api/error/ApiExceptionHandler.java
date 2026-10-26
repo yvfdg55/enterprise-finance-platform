@@ -25,6 +25,7 @@ import com.example.platform.transactionengine.domain.FinancialOperationException
 import com.example.platform.transfer.domain.InternalTransferException;
 import com.example.platform.payment.domain.PaymentRequestException;
 import com.example.platform.card.domain.ExperimentalCardException;
+import com.example.platform.deposit.domain.TermDepositException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSource;
@@ -129,6 +130,11 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(ExperimentalCardException.class)
     ResponseEntity<ApiErrorResponse> handleExperimentalCardError(ExperimentalCardException exception) {
+        return error(exception.status(), exception.code(), exception.messageKey());
+    }
+
+    @ExceptionHandler(TermDepositException.class)
+    ResponseEntity<ApiErrorResponse> handleTermDepositError(TermDepositException exception) {
         return error(exception.status(), exception.code(), exception.messageKey());
     }
 
