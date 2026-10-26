@@ -66,6 +66,7 @@ info:
 payment:
   callbacks:
     hmac-secrets: ${PAYMENT_CALLBACK_HMAC_SECRETS:}
+    http-enabled: ${PAYMENT_CALLBACK_HTTP_ENABLED:false}
 logging:
   pattern:
     level: "%5p [traceId:%X{traceId:-}]"

@@ -20,7 +20,20 @@ PROVIDER_CODE\nPROVIDER_EVENT_ID\nPAYLOAD_SHA256_HEX
 
 `PAYLOAD_SHA256_HEX` is the lowercase SHA-256 digest of the exact provider payload bytes. The event ID and digest are therefore both authenticated; provider lookup selects the independent secret. Comparison uses constant-time `MessageDigest.isEqual`. The verifier rejects unknown providers, malformed signatures and altered signed fields. Inbox uniqueness and digest comparison enforce idempotent receipt and reject reuse of an event ID with a different payload digest.
 
-The existing callback service stores verified events in the inbox and deliberately does not itself change financial state. This verifier is not a substitute for a provider-specific HTTP adapter: a production adapter must preserve the exact raw request bytes, compute the digest before parsing, enforce transport limits and provider-specific authentication/header rules, and only then call the inbox service. No live provider credentials or provider connection are configured in this repository.
+The callback service stores verified events in the inbox and deliberately does not itself change financial state. No live provider credentials or provider connection are configured in this repository.
+
+## Generic HTTP ingress (opt-in)
+
+An initial provider-neutral endpoint is available at `POST /api/payments/providers/{PROVIDER_CODE}/callbacks`. It reads the unmodified request body (maximum 64 KiB), extracts `paymentId` from its JSON object, computes SHA-256 over the exact raw bytes, and passes that digest with these headers to the verifier:
+
+```text
+X-Payment-Event-Id: <provider event ID>
+X-Payment-Signature: <lowercase hexadecimal HMAC-SHA256>
+```
+
+The route is absent unless `PAYMENT_CALLBACK_HTTP_ENABLED=true`; it is permitted through authentication/CSRF only at this exact POST path because the HMAC is its authentication. HMAC verification itself remains reject-all unless the matching provider secret is configured. The endpoint only records a verified inbox event and responds `202 Accepted`; it does not mark a payment paid, post a ledger entry, or otherwise mutate financial state.
+
+This generic contract must not be assumed to match an actual payment processor. Before connecting a provider, implement/validate its raw-body rules, timestamp/replay window, signature header, key rotation, content type and event mapping, rate limits, and operational monitoring against the provider's official specification. Do not enable the route on a public deployment until those checks and a provider-specific adapter are approved.
 
 ## Verification
 

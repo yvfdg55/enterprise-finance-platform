@@ -35,7 +35,8 @@ public class IdentitySecurityConfiguration {
             SecurityContextRepository securityContextRepository,
             CsrfTokenRepository csrfTokenRepository) throws Exception {
         return http
-                .csrf(csrf -> csrf.csrfTokenRepository(csrfTokenRepository))
+                .csrf(csrf -> csrf.csrfTokenRepository(csrfTokenRepository)
+                        .ignoringRequestMatchers("/api/payments/providers/*/callbacks"))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
@@ -58,6 +59,7 @@ public class IdentitySecurityConfiguration {
                         .requestMatchers("/api/accounts/**").authenticated()
                         .requestMatchers("/api/transfers/**").authenticated()
                         .requestMatchers("/api/operations/**").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/payments/providers/*/callbacks").permitAll()
                         .requestMatchers("/api/payments/**").authenticated()
                         .requestMatchers("/api/cards/**").authenticated()
                         .requestMatchers("/api/deposits/**").authenticated()
