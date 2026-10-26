@@ -34,6 +34,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 @ExtendWith(MockitoExtension.class)
 class ExperimentalCardServiceTests {
     @Mock ExperimentalCardRepository cards;
+    @Mock DigitalCardIssuer issuer;
     @Mock CustomerAccountRepository accounts;
     @Mock PrivacyAuthorizationPolicy privacy;
     @Mock AuditEventService audit;
@@ -56,9 +57,11 @@ class ExperimentalCardServiceTests {
                 stored[0] == null ? Optional.empty() : Optional.of(stored[0]));
         when(cards.insert(any())).thenAnswer(invocation -> { stored[0] = invocation.getArgument(0); return 1; });
         when(cards.insertLifecycleEvent(any(), any(), any(), any(), any())).thenReturn(1);
+        when(issuer.issue(any(), eq("USD"))).thenReturn(
+                new DigitalCardIssuer.IssuedDigitalCard("LOCAL_DIGITAL", "CARD-DIGITAL-TEST", "1234"));
 
-        ExperimentalCardService service = new ExperimentalCardService(cards, accounts, privacy, audit);
-        IssueExperimentalCardCommand command = new IssueExperimentalCardCommand(accountId, "VIRTUAL", "USD", "card-key-1");
+        ExperimentalCardService service = new ExperimentalCardService(cards, issuer, accounts, privacy, audit);
+        IssueExperimentalCardCommand command = new IssueExperimentalCardCommand(accountId, "DIGITAL", "USD", "card-key-1");
         ExperimentalCardRecord first = service.issue(command);
         ExperimentalCardRecord second = service.issue(command);
 
@@ -83,7 +86,7 @@ class ExperimentalCardServiceTests {
         when(cards.insertLifecycleEvent(any(), any(), any(), any(), any())).thenReturn(1);
         when(cards.findById(cardId, false)).thenReturn(Optional.of(frozen));
 
-        ExperimentalCardRecord result = new ExperimentalCardService(cards, accounts, privacy, audit)
+        ExperimentalCardRecord result = new ExperimentalCardService(cards, issuer, accounts, privacy, audit)
                 .freeze(cardId, "USER_REQUEST");
 
         assertEquals(ExperimentalCardStatus.FROZEN, result.status());
@@ -93,7 +96,7 @@ class ExperimentalCardServiceTests {
     void physicalCardTypeIsRejectedByExperimentalScope() {
         authenticate("cards:issue:own");
         when(privacy.mayAccess(any(), eq("PAYMENT_CARD"))).thenReturn(true);
-        assertThrows(ExperimentalCardException.class, () -> new ExperimentalCardService(cards, accounts, privacy, audit)
+        assertThrows(ExperimentalCardException.class, () -> new ExperimentalCardService(cards, issuer, accounts, privacy, audit)
                 .issue(new IssueExperimentalCardCommand(UUID.randomUUID(), "PHYSICAL", "USD", "card-key-1")));
     }
 
@@ -104,7 +107,7 @@ class ExperimentalCardServiceTests {
     }
 
     private ExperimentalCardRecord card(UUID cardId, UUID accountId, UUID ownerId, ExperimentalCardStatus status) {
-        return new ExperimentalCardRecord(cardId, accountId, ownerId, "VIRTUAL", "CARD-TEST-1234567890", "1234", "USD",
+        return new ExperimentalCardRecord(cardId, accountId, ownerId, "DIGITAL", "LOCAL_DIGITAL", "CARD-TEST-1234567890", "1234", "USD",
                 status, "a".repeat(64), "b".repeat(64), ownerId, Instant.now(), Instant.now(),
                 status == ExperimentalCardStatus.CANCELLED ? Instant.now() : null);
     }

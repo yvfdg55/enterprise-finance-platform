@@ -33,13 +33,16 @@ public class ExperimentalCardService {
     private static final Pattern KEY = Pattern.compile("[A-Za-z0-9._:-]{8,128}");
     private static final Pattern REASON = Pattern.compile("[A-Z][A-Z0-9_.-]{0,63}");
     private final ExperimentalCardRepository cards;
+    private final DigitalCardIssuer issuer;
     private final CustomerAccountRepository accounts;
     private final PrivacyAuthorizationPolicy privacy;
     private final AuditEventService audit;
 
-    public ExperimentalCardService(ExperimentalCardRepository cards, CustomerAccountRepository accounts,
+    public ExperimentalCardService(ExperimentalCardRepository cards, DigitalCardIssuer issuer,
+            CustomerAccountRepository accounts,
             PrivacyAuthorizationPolicy privacy, AuditEventService audit) {
         this.cards = cards;
+        this.issuer = issuer;
         this.accounts = accounts;
         this.privacy = privacy;
         this.audit = audit;
@@ -49,7 +52,8 @@ public class ExperimentalCardService {
     public ExperimentalCardRecord issue(IssueExperimentalCardCommand command) {
         IdentityPrincipal actor = requireActor("cards:issue:own", "cards:issue:any");
         requirePrivacy();
-        if (command == null || command.customerAccountId() == null || !"VIRTUAL".equals(command.cardType())
+        if (command == null || command.customerAccountId() == null
+                || !("DIGITAL".equals(command.cardType()) || "VIRTUAL".equals(command.cardType()))
                 || command.currencyCode() == null || !command.currencyCode().matches("[A-Z]{3}")
                 || command.idempotencyKey() == null || !KEY.matcher(command.idempotencyKey()).matches()) {
             throw error(HttpStatus.BAD_REQUEST, "CARD_REQUEST_INVALID", "error.card.request_invalid");
@@ -74,9 +78,9 @@ public class ExperimentalCardService {
         }
         Instant now = Instant.now();
         UUID cardId = UUID.randomUUID();
+        DigitalCardIssuer.IssuedDigitalCard issued = issuer.issue(cardId, command.currencyCode());
         ExperimentalCardRecord card = new ExperimentalCardRecord(cardId, account.accountId(), account.ownerIdentityUserId(),
-                "VIRTUAL", "CARD-" + cardId.toString().replace("-", "").toUpperCase(),
-                String.format("%04d", Math.floorMod(cardId.hashCode(), 10000)), command.currencyCode(),
+                "DIGITAL", issued.providerCode(), issued.cardReference(), issued.lastFour(), command.currencyCode(),
                 ExperimentalCardStatus.ACTIVE, keyHash, requestHash, actor.getUserId(), now, now, null);
         if (cards.insert(card) != 1) {
             return cards.findByIdempotencyHash(keyHash).orElseThrow(() ->

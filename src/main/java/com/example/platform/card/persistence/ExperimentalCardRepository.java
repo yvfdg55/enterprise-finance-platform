@@ -19,26 +19,26 @@ public class ExperimentalCardRepository {
     public int insert(ExperimentalCardRecord card) {
         return jdbc.update("""
                 INSERT INTO payment_cards(
-                    card_id, customer_account_id, owner_identity_user_id, card_type, card_reference, last_four,
+                    card_id, customer_account_id, owner_identity_user_id, card_type, issuance_provider_code, card_reference, last_four,
                     currency_code, status, idempotency_key_hash, request_hash, issued_by_user_id,
                     issued_at, updated_at, cancelled_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (idempotency_key_hash) DO NOTHING
                 """, card.cardId(), card.customerAccountId(), card.ownerIdentityUserId(), card.cardType(),
-                card.cardReference(), card.lastFour(), card.currencyCode(), card.status().name(),
+                card.issuanceProviderCode(), card.cardReference(), card.lastFour(), card.currencyCode(), card.status().name(),
                 card.idempotencyKeyHash(), card.requestHash(), card.issuedByUserId(), Timestamp.from(card.issuedAt()),
                 Timestamp.from(card.updatedAt()), timestamp(card.cancelledAt()));
     }
 
     public Optional<ExperimentalCardRecord> findById(UUID cardId, boolean lock) {
-        String sql = "SELECT card_id, customer_account_id, owner_identity_user_id, card_type, card_reference, last_four, "
+        String sql = "SELECT card_id, customer_account_id, owner_identity_user_id, card_type, issuance_provider_code, card_reference, last_four, "
                 + "currency_code, status, idempotency_key_hash, request_hash, issued_by_user_id, issued_at, updated_at, cancelled_at "
                 + "FROM payment_cards WHERE card_id = ?" + (lock ? " FOR UPDATE" : "");
         return jdbc.query(sql, this::map, cardId).stream().findFirst();
     }
 
     public Optional<ExperimentalCardRecord> findByIdempotencyHash(String hash) {
-        return jdbc.query("SELECT card_id, customer_account_id, owner_identity_user_id, card_type, card_reference, last_four, "
+        return jdbc.query("SELECT card_id, customer_account_id, owner_identity_user_id, card_type, issuance_provider_code, card_reference, last_four, "
                 + "currency_code, status, idempotency_key_hash, request_hash, issued_by_user_id, issued_at, updated_at, cancelled_at "
                 + "FROM payment_cards WHERE idempotency_key_hash = ?", this::map, hash).stream().findFirst();
     }
@@ -61,7 +61,7 @@ public class ExperimentalCardRepository {
     private ExperimentalCardRecord map(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
         return new ExperimentalCardRecord(rs.getObject("card_id", UUID.class),
                 rs.getObject("customer_account_id", UUID.class), rs.getObject("owner_identity_user_id", UUID.class),
-                rs.getString("card_type"), rs.getString("card_reference"), rs.getString("last_four"),
+                rs.getString("card_type"), rs.getString("issuance_provider_code"), rs.getString("card_reference"), rs.getString("last_four"),
                 rs.getString("currency_code"), ExperimentalCardStatus.valueOf(rs.getString("status")),
                 rs.getString("idempotency_key_hash"), rs.getString("request_hash"),
                 rs.getObject("issued_by_user_id", UUID.class), instant(rs, "issued_at"), instant(rs, "updated_at"),

@@ -8,6 +8,7 @@ public record ExperimentalCardRecord(
         UUID customerAccountId,
         UUID ownerIdentityUserId,
         String cardType,
+        String issuanceProviderCode,
         String cardReference,
         String lastFour,
         String currencyCode,
