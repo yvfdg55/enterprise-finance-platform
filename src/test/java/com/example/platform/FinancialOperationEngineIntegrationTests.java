@@ -479,6 +479,49 @@ class FinancialOperationEngineIntegrationTests {
     }
 
     @Test
+    void twentyConcurrentDebitsCannotCaptureMoreThanTheAvailableBalance() throws Exception {
+        List<FinancialOperationRecord> requested = new java.util.ArrayList<>();
+        for (int index = 0; index < 20; index++) {
+            requested.add(operations.initiate(command(
+                    "engine-funds-race-" + UUID.randomUUID(), new BigDecimal("5.00"), true)));
+        }
+
+        CountDownLatch ready = new CountDownLatch(requested.size());
+        CountDownLatch start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(requested.size())) {
+            List<java.util.concurrent.Future<FinancialOperationRecord>> futures = requested.stream()
+                    .map(operation -> executor.submit(() -> concurrentExecute(
+                            operation.operationId(), this::postAndCapture, ready, start)))
+                    .toList();
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+
+            List<FinancialOperationRecord> results = new java.util.ArrayList<>();
+            for (var future : futures) {
+                results.add(future.get(60, TimeUnit.SECONDS));
+            }
+            assertEquals(5, results.stream()
+                    .filter(result -> result.status() == FinancialOperationStatus.COMPLETED).count());
+            assertEquals(15, results.stream()
+                    .filter(result -> result.status() == FinancialOperationStatus.FAILED).count());
+        } finally {
+            start.countDown();
+        }
+
+        setActor(platformId);
+        var balance = balances.readBalance(accountId);
+        assertEquals(0, balance.availableBalance().compareTo(BigDecimal.ZERO));
+        assertEquals(5, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries
+                WHERE source_code = 'CUSTOMER_ACCOUNT' AND source_id = ? AND reason_code = 'TX_ENGINE_EXEC'
+                """, Integer.class, accountId));
+        assertEquals(5, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_balance_reservations
+                WHERE account_id = ? AND source_type = 'TRANSACTION_ENGINE' AND status = 'CAPTURED'
+                """, Integer.class, accountId));
+    }
+
+    @Test
     void insufficientAvailableBalanceFailsBeforeCallingOperationWork() {
         FinancialOperationRecord operation = operations.initiate(
                 command("engine-insufficient-" + UUID.randomUUID(), new BigDecimal("50.00"), true));

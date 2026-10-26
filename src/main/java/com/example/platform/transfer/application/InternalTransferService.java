@@ -4,12 +4,14 @@ import java.math.BigDecimal;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.UUID;
 
 import com.example.platform.accounts.domain.CustomerAccountRecord;
 import com.example.platform.accounts.domain.CustomerAccountStatus;
+import com.example.platform.accounts.domain.CustomerAccountException;
 import com.example.platform.accounts.domain.CustomerAccountLedgerMovementRecord;
 import com.example.platform.accounts.persistence.CustomerAccountRepository;
 import com.example.platform.audit.application.AuditEventService;
@@ -25,6 +27,7 @@ import com.example.platform.ledger.application.LedgerJournalService;
 import com.example.platform.ledger.application.LedgerAccountPostingQueryService;
 import com.example.platform.ledger.domain.LedgerEntryRecord;
 import com.example.platform.ledger.domain.LedgerLineSide;
+import com.example.platform.ledger.domain.LedgerException;
 import com.example.platform.compliance.persistence.ComplianceRepository;
 import com.example.platform.privacy.authorization.PrivacyAuthorizationPolicy;
 import com.example.platform.transfer.domain.InternalTransferException;
@@ -32,6 +35,8 @@ import com.example.platform.transfer.domain.InternalTransferRecord;
 import com.example.platform.transfer.domain.InternalTransferStatus;
 import com.example.platform.transfer.persistence.InternalTransferRepository;
 import org.springframework.http.HttpStatus;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -42,6 +47,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class InternalTransferService {
+    private static final Logger LOGGER = LoggerFactory.getLogger(InternalTransferService.class);
     private static final String SOURCE_TYPE = "INTERNAL_TRANSFER";
     private static final String REASON = "INTERNAL_TRANSFER";
     private final InternalTransferRepository transfers;
@@ -85,6 +91,7 @@ public class InternalTransferService {
         String keyHash = sha256(command.idempotencyKey());
         String requestHash = requestHash(command);
         InternalTransferRecord created = requiresNew.execute(status -> {
+            lockAccountPair(command.sourceAccountId(), command.destinationAccountId());
             InternalTransferRecord proposed = new InternalTransferRecord(UUID.randomUUID(), command.sourceAccountId(),
                     command.destinationAccountId(), command.amount(), command.currencyCode(), InternalTransferStatus.INITIATED,
                     actor.getUserId(), Instant.now(), Instant.now(), null, null, null, null, null, null, null);
@@ -109,10 +116,30 @@ public class InternalTransferService {
             return requiresNew.execute(status -> executeInTransaction(created.transferId(), actor));
         } catch (InternalTransferException knownBusinessFailure) {
             return requiresNew.execute(status -> recordFailure(created.transferId(), actor.getUserId()));
+        } catch (CustomerAccountException knownAccountFailure) {
+            return requiresNew.execute(status -> recordFailure(created.transferId(), actor.getUserId()));
+        } catch (LedgerException knownLedgerFailure) {
+            return requiresNew.execute(status -> recordFailure(created.transferId(), actor.getUserId()));
+        } catch (AccessDeniedException denied) {
+            // Authorization failures are deterministic and must never be disguised as an ambiguous financial result.
+            throw denied;
         } catch (RuntimeException ambiguousExecution) {
             // A database/commit failure may leave the outcome unknown. Do not mark the
             // transfer failed and never retry the financial work automatically. The
             // idempotency key will return the persisted state on the next read/replay.
+            Throwable root = ambiguousExecution;
+            SQLException sqlException = null;
+            while (root.getCause() != null && root.getCause() != root) {
+                if (root instanceof SQLException sql) sqlException = sql;
+                root = root.getCause();
+            }
+            if (root instanceof SQLException sql) sqlException = sql;
+            String causeCode = root instanceof CustomerAccountException accountFailure
+                    ? accountFailure.code()
+                    : root instanceof LedgerException ledgerFailure ? ledgerFailure.errorCode() : "N/A";
+            LOGGER.warn("Transfer execution outcome is ambiguous; transferId={}, causeType={}, causeCode={}, sqlState={}",
+                    created.transferId(), root.getClass().getSimpleName(),
+                    causeCode, sqlException == null ? "N/A" : sqlException.getSQLState());
             return requiresNew.execute(status -> transfers.findById(created.transferId(), false).orElseThrow(() ->
                     notFound("TRANSFER_NOT_FOUND", "error.transfer.not_found")));
         }
@@ -129,20 +156,19 @@ public class InternalTransferService {
     }
 
     private InternalTransferRecord executeInTransaction(UUID transferId, IdentityPrincipal actor) {
+        InternalTransferRecord snapshot = transfers.findById(transferId, false).orElseThrow(() ->
+                notFound("TRANSFER_NOT_FOUND", "error.transfer.not_found"));
+        LockedAccountPair locked = lockAccountPair(snapshot.sourceAccountId(), snapshot.destinationAccountId());
         InternalTransferRecord transfer = transfers.findById(transferId, true).orElseThrow(() ->
                 notFound("TRANSFER_NOT_FOUND", "error.transfer.not_found"));
         if (transfer.status() != InternalTransferStatus.INITIATED) return transfer;
         if (transfers.markProcessing(transferId) != 1) throw conflict("TRANSFER_STATE_INVALID", "error.transfer.state_invalid");
         recordAudit(actor.getUserId(), transfer, "INITIATED", "PROCESSING", AuditOutcome.SUCCESS, "TRANSFER_PROCESSING");
 
-        UUID firstId = transfer.sourceAccountId().compareTo(transfer.destinationAccountId()) < 0
-                ? transfer.sourceAccountId() : transfer.destinationAccountId();
-        UUID secondId = firstId.equals(transfer.sourceAccountId())
-                ? transfer.destinationAccountId() : transfer.sourceAccountId();
-        CustomerAccountRecord first = lockAccount(firstId);
-        CustomerAccountRecord second = lockAccount(secondId);
-        CustomerAccountRecord source = first.accountId().equals(transfer.sourceAccountId()) ? first : second;
-        CustomerAccountRecord destination = first.accountId().equals(transfer.destinationAccountId()) ? first : second;
+        CustomerAccountRecord source = locked.first().accountId().equals(transfer.sourceAccountId())
+                ? locked.first() : locked.second();
+        CustomerAccountRecord destination = locked.first().accountId().equals(transfer.destinationAccountId())
+                ? locked.first() : locked.second();
         validateAccounts(source, destination, actor, transfer.currencyCode());
         UUID clearingAccount = clearing.getOrCreate(transfer.currencyCode(), actor.getUserId());
 
@@ -156,7 +182,6 @@ public class InternalTransferService {
                 "transfer-debit-" + transfer.transferId(), actor.getUserId(), false);
         balances.captureReservation(reservation.reservationId(), debit.entryId(), REASON,
                 "transfer-capture-" + transfer.transferId());
-        balances.assertAvailableAfterPosting(source.accountId());
         balances.assertChannelBranchLimits(source.accountId(), "INTERNAL", debit.entryId());
 
         LedgerEntryRecord credit = ledger.createAndPostInternal(new JournalDraft(transfer.currencyCode(),
@@ -165,6 +190,7 @@ public class InternalTransferService {
                         new JournalLineDraft(destination.ledgerControlAccountId(), LedgerLineSide.CREDIT, transfer.amount(), REASON))),
                 "transfer-credit-" + transfer.transferId(), actor.getUserId(), false);
         linkSubledgerMovements(source, destination, debit, credit, transfer);
+        balances.assertAvailableAfterPosting(source.accountId());
         balances.assertAvailableAfterPosting(destination.accountId());
         balances.assertChannelBranchLimits(destination.accountId(), "INTERNAL", credit.entryId());
         if (transfers.markCompleted(transfer.transferId(), reservation.reservationId(), debit.entryId(), credit.entryId()) != 1) {
@@ -189,6 +215,9 @@ public class InternalTransferService {
     }
 
     private InternalTransferRecord recordFailure(UUID transferId, UUID actorId) {
+        InternalTransferRecord snapshot = transfers.findById(transferId, false).orElseThrow(() ->
+                notFound("TRANSFER_NOT_FOUND", "error.transfer.not_found"));
+        lockAccountPair(snapshot.sourceAccountId(), snapshot.destinationAccountId());
         InternalTransferRecord current = transfers.findById(transferId, true).orElseThrow(() ->
                 notFound("TRANSFER_NOT_FOUND", "error.transfer.not_found"));
         if (current.status() == InternalTransferStatus.COMPLETED || current.status() == InternalTransferStatus.FAILED) return current;
@@ -206,6 +235,14 @@ public class InternalTransferService {
     private CustomerAccountRecord lockAccount(UUID id) {
         return accounts.findAccount(id, true).orElseThrow(() -> notFound("TRANSFER_ACCOUNT_NOT_FOUND", "error.transfer.account_not_found"));
     }
+
+    private LockedAccountPair lockAccountPair(UUID sourceAccountId, UUID destinationAccountId) {
+        UUID firstId = sourceAccountId.compareTo(destinationAccountId) < 0 ? sourceAccountId : destinationAccountId;
+        UUID secondId = firstId.equals(sourceAccountId) ? destinationAccountId : sourceAccountId;
+        return new LockedAccountPair(lockAccount(firstId), lockAccount(secondId));
+    }
+
+    private record LockedAccountPair(CustomerAccountRecord first, CustomerAccountRecord second) { }
 
     private void validateAccounts(CustomerAccountRecord source, CustomerAccountRecord destination,
             IdentityPrincipal actor, String currency) {
