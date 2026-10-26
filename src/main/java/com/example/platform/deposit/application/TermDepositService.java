@@ -221,6 +221,50 @@ public class TermDepositService {
         return matured;
     }
 
+    @Transactional
+    public TermDepositRecord closeEarly(UUID depositId, String idempotencyKey) {
+        IdentityPrincipal actor = requireActor("deposits:close:own", "deposits:close:any");
+        requirePrivacy();
+        if (depositId == null || idempotencyKey == null || !KEY.matcher(idempotencyKey).matches()) {
+            throw error(HttpStatus.BAD_REQUEST, "TERM_DEPOSIT_EARLY_CLOSE_INVALID", "error.deposit.early_close_invalid");
+        }
+        TermDepositRecord deposit = deposits.findById(depositId, true).orElseThrow(() ->
+                error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_NOT_FOUND", "error.deposit.not_found"));
+        if (deposit.status() == TermDepositStatus.CANCELLED) {
+            return deposit;
+        }
+        if (deposit.status() != TermDepositStatus.ACTIVE) {
+            throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_STATE_INVALID", "error.deposit.state_invalid");
+        }
+        if (!deposit.ownerIdentityUserId().equals(actor.getUserId()) && !has("deposits:close:any")) {
+            throw new AccessDeniedException("The term deposit is not owned by this identity");
+        }
+        if (!LocalDate.now(ZoneOffset.UTC).isBefore(deposit.maturityDate())) {
+            throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_ALREADY_MATURE", "error.deposit.already_mature");
+        }
+        CustomerAccountRecord account = accounts.findAccount(deposit.customerAccountId(), true).orElseThrow(() ->
+                error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_ACCOUNT_NOT_FOUND", "error.deposit.account_not_found"));
+        UUID liabilityAccountId = liabilityAccounts.getOrCreate(deposit.currencyCode(), actor.getUserId());
+        // Early-close policy: all unearned interest is forfeited; principal is returned in full.
+        ledger.createAndPostInternal(new JournalDraft(deposit.currencyCode(), "CUSTOMER_ACCOUNT", account.accountId(),
+                "TERM_DEPOSIT_EARLY_CLOSE", List.of(
+                        new JournalLineDraft(liabilityAccountId, LedgerLineSide.DEBIT,
+                                deposit.principalAmount(), "TERM_DEPOSIT_EARLY_CLOSE"),
+                        new JournalLineDraft(account.ledgerControlAccountId(), LedgerLineSide.CREDIT,
+                                deposit.principalAmount(), "TERM_DEPOSIT_EARLY_CLOSE"))),
+                "TERM_DEPOSIT_EARLY_CLOSE|" + deposit.depositId() + "|" + idempotencyKey, actor.getUserId(), true);
+        balances.assertAvailableAfterPosting(account.accountId());
+        if (deposits.markCancelled(deposit.depositId()) != 1) {
+            throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_STATE_CONCURRENT", "error.deposit.state_concurrent");
+        }
+        TermDepositRecord cancelled = deposits.findById(deposit.depositId(), false).orElseThrow(() ->
+                error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_NOT_FOUND", "error.deposit.not_found"));
+        audit.record(AuditEventDraft.user(actor.getUserId(), "TERM_DEPOSIT.EARLY_CLOSED", "TERM_DEPOSIT",
+                cancelled.depositId(), "TERM_DEPOSIT", cancelled.customerAccountId(), null, "ACTIVE", "CANCELLED",
+                AuditOutcome.SUCCESS, "TERM_DEPOSIT_EARLY_CLOSED_INTEREST_FORFEITED", "TERM_DEPOSIT_EARLY_CLOSED"));
+        return cancelled;
+    }
+
     public BigDecimal projectedInterest(TermDepositRecord deposit) {
         BigDecimal divisor = switch (deposit.dayCountBasis()) {
             case "ACTUAL_366" -> BigDecimal.valueOf(366);

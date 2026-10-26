@@ -49,4 +49,11 @@ public class TermDepositController {
         var deposit = deposits.mature(depositId, idempotencyKey);
         return TermDepositResponse.from(deposit, deposits.projectedInterest(deposit));
     }
+
+    @PostMapping("/{depositId}/close-early")
+    public TermDepositResponse closeEarly(@PathVariable UUID depositId,
+            @RequestParam String idempotencyKey) {
+        var deposit = deposits.closeEarly(depositId, idempotencyKey);
+        return TermDepositResponse.from(deposit, deposits.projectedInterest(deposit));
+    }
 }
