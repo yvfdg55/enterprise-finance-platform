@@ -147,14 +147,14 @@ public class TermDepositService {
         }
         TermDepositRecord deposit = deposits.findById(depositId, true).orElseThrow(() ->
                 error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_NOT_FOUND", "error.deposit.not_found"));
+        if (!deposit.ownerIdentityUserId().equals(actor.getUserId()) && !has("deposits:create:any")) {
+            throw new AccessDeniedException("The term deposit is not owned by this identity");
+        }
         if (deposit.status() == TermDepositStatus.ACTIVE) {
             return deposit;
         }
         if (deposit.status() != TermDepositStatus.DRAFT) {
             throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_STATE_INVALID", "error.deposit.state_invalid");
-        }
-        if (!deposit.ownerIdentityUserId().equals(actor.getUserId()) && !has("deposits:create:any")) {
-            throw new AccessDeniedException("The term deposit is not owned by this identity");
         }
         CustomerAccountRecord account = accounts.findAccount(deposit.customerAccountId(), true).orElseThrow(() ->
                 error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_ACCOUNT_NOT_FOUND", "error.deposit.account_not_found"));
@@ -187,14 +187,14 @@ public class TermDepositService {
         }
         TermDepositRecord deposit = deposits.findById(depositId, true).orElseThrow(() ->
                 error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_NOT_FOUND", "error.deposit.not_found"));
+        if (!deposit.ownerIdentityUserId().equals(actor.getUserId()) && !has("deposits:settle:any")) {
+            throw new AccessDeniedException("The term deposit is not owned by this identity");
+        }
         if (deposit.status() == TermDepositStatus.MATURED) {
             return deposit;
         }
         if (deposit.status() != TermDepositStatus.ACTIVE) {
             throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_STATE_INVALID", "error.deposit.state_invalid");
-        }
-        if (!deposit.ownerIdentityUserId().equals(actor.getUserId()) && !has("deposits:settle:any")) {
-            throw new AccessDeniedException("The term deposit is not owned by this identity");
         }
         if (LocalDate.now(ZoneOffset.UTC).isBefore(deposit.maturityDate())) {
             throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_NOT_MATURE", "error.deposit.not_mature");
