@@ -33,6 +33,6 @@ class CustomerAccountStatementResponseTests {
 
     private CustomerAccountStatementEntry entry() {
         return new CustomerAccountStatementEntry(UUID.randomUUID(), UUID.randomUUID(), null, "USD",
-                "CREDIT", BigDecimal.ONE, Instant.now(), "CUSTOMER_ACCOUNT", "TEST", null);
+                "CREDIT", BigDecimal.ONE, Instant.now(), "POSTED", "CUSTOMER_ACCOUNT", "TEST", null);
     }
 }

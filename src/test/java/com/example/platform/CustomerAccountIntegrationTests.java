@@ -456,7 +456,7 @@ class CustomerAccountIntegrationTests {
     }
 
     @Test
-    void accountTransactionsEndpointFiltersPostedCreditsAndRejectsUnknownFilterValues() throws Exception {
+    void accountTransactionsEndpointFiltersReversedCreditsAndRejectsUnknownFilterValues() throws Exception {
         UUID ownerId = actor(OWNER_AUTHORITIES);
         UUID approverId = actor(APPROVER_AUTHORITIES);
         UUID profileId = createIndividualProfile(ownerId);
@@ -478,11 +478,11 @@ class CustomerAccountIntegrationTests {
                 "statement-filter-reversal-" + UUID.randomUUID());
 
         mockMvc.perform(get("/api/accounts/{id}/transactions", account.accountId())
-                        .param("status", "POSTED").param("side", "CREDIT")
+                        .param("status", "REVERSED").param("side", "CREDIT")
                         .with(authentication(authenticationFor(ownerId))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(1))
-                .andExpect(jsonPath("$.entries[0].status").doesNotExist())
+                .andExpect(jsonPath("$.entries[0].status").value("REVERSED"))
                 .andExpect(jsonPath("$.entries[0].side").value("CREDIT"));
 
         mockMvc.perform(get("/api/accounts/{id}/transactions", account.accountId())

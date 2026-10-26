@@ -230,7 +230,7 @@ public class CustomerAccountRepository {
         long offset = (long) page * size;
         StringBuilder sql = new StringBuilder("""
                 SELECT m.movement_id, m.ledger_entry_id, m.reversal_of_movement_id, m.currency_code,
-                       m.side, m.amount, e.posted_at, e.source_code, e.reason_code, e.reversal_of_entry_id
+                       m.side, m.amount, e.posted_at, e.status, e.source_code, e.reason_code, e.reversal_of_entry_id
                 FROM customer_account_ledger_movements m
                 JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
                 WHERE m.account_id = ? AND e.status IN ('POSTED', 'REVERSED')
@@ -260,7 +260,7 @@ public class CustomerAccountRepository {
                         rs.getObject("movement_id", UUID.class), rs.getObject("ledger_entry_id", UUID.class),
                         rs.getObject("reversal_of_movement_id", UUID.class), rs.getString("currency_code"),
                         rs.getString("side"), rs.getBigDecimal("amount"), rs.getTimestamp("posted_at").toInstant(),
-                        rs.getString("source_code"), rs.getString("reason_code"),
+                        rs.getString("status"), rs.getString("source_code"), rs.getString("reason_code"),
                         rs.getObject("reversal_of_entry_id", UUID.class)),
                 parameters.toArray());
     }

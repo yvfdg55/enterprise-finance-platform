@@ -14,6 +14,7 @@ public record CustomerAccountStatementEntryResponse(
         String side,
         BigDecimal amount,
         Instant postedAt,
+        String status,
         String sourceCode,
         String reasonCode,
         UUID reversalOfEntryId) {
@@ -21,6 +22,6 @@ public record CustomerAccountStatementEntryResponse(
     public static CustomerAccountStatementEntryResponse from(CustomerAccountStatementEntry entry) {
         return new CustomerAccountStatementEntryResponse(entry.movementId(), entry.ledgerEntryId(),
                 entry.reversalOfMovementId(), entry.currencyCode(), entry.side(), entry.amount(), entry.postedAt(),
-                entry.sourceCode(), entry.reasonCode(), entry.reversalOfEntryId());
+                entry.status(), entry.sourceCode(), entry.reasonCode(), entry.reversalOfEntryId());
     }
 }

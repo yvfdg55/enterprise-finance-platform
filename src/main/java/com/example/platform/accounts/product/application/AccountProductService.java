@@ -260,14 +260,16 @@ public class AccountProductService {
             Integer dailyTransactionCountLimit) {
         UUID actorId = requireActor("accounts:products:channel-limits:update");
         AccountProductRecord current = requireProduct(productId, true);
-        if (current.status() != AccountProductStatus.DRAFT || channelCode == null
-                || !channelCode.matches("[A-Z_]{3,20}") || operationType == null
+        if (channelCode == null || !channelCode.matches("[A-Z_]{3,20}") || operationType == null
                 || !operationType.matches("(CREDIT|DEBIT|ANY)")
                 || (dailyCreditLimit == null && dailyDebitLimit == null && dailyTransactionCountLimit == null)
                 || (dailyCreditLimit != null && dailyCreditLimit.signum() < 0)
                 || (dailyDebitLimit != null && dailyDebitLimit.signum() < 0)
                 || (dailyTransactionCountLimit != null && dailyTransactionCountLimit < 0)) {
             throw badRequest("ACCOUNT_PRODUCT_REQUEST_INVALID", "error.accounts.product_request_invalid");
+        }
+        if (current.status() != AccountProductStatus.DRAFT) {
+            throw conflict("ACCOUNT_PRODUCT_IMMUTABLE", "error.accounts.product_immutable");
         }
         Instant now = Instant.now();
         AccountProductChannelLimitRecord limit = new AccountProductChannelLimitRecord(UUID.randomUUID(), productId,

@@ -12,6 +12,7 @@ public record CustomerAccountStatementEntry(
         String side,
         BigDecimal amount,
         Instant postedAt,
+        String status,
         String sourceCode,
         String reasonCode,
         UUID reversalOfEntryId) {

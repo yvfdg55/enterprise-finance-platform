@@ -172,6 +172,7 @@ class AccountProductIntegrationTests {
         assertEquals(12, updated.dailyTransactionCountLimit());
         assertEquals(1, eventCount("ACCOUNT_PRODUCT.LIMITS_UPDATED", product.productId()));
 
+        actor(Set.of("accounts:products:update"));
         products.addCurrency(product.productId(), CURRENCY);
         actor(Set.of("accounts:products:activate"));
         products.activate(product.productId());
@@ -196,6 +197,7 @@ class AccountProductIntegrationTests {
         assertThrows(CustomerAccountException.class, () -> products.configureChannelLimit(product.productId(),
                 "MOBILE", null, "DEBIT", null, BigDecimal.ONE, 1));
 
+        actor(Set.of("accounts:products:update"));
         products.addCurrency(product.productId(), CURRENCY);
         actor(Set.of("accounts:products:activate"));
         products.activate(product.productId());
@@ -219,6 +221,7 @@ class AccountProductIntegrationTests {
         assertEquals(0, new BigDecimal("5000.00").compareTo(updated.monthlyDebitLimit()));
         assertEquals(40, updated.monthlyTransactionCountLimit());
 
+        actor(Set.of("accounts:products:update"));
         products.addCurrency(product.productId(), CURRENCY);
         actor(Set.of("accounts:products:activate"));
         products.activate(product.productId());
@@ -325,10 +328,26 @@ class AccountProductIntegrationTests {
     }
 
     private void deleteTestProducts() {
-        jdbc.update("""
-                DELETE FROM account_product_currencies
-                WHERE product_id IN (SELECT product_id FROM account_products WHERE product_code LIKE ?)
-                """, PRODUCT_PREFIX + "%");
-        jdbc.update("DELETE FROM account_products WHERE product_code LIKE ?", PRODUCT_PREFIX + "%");
+        jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
+            try (java.sql.Statement statement = connection.createStatement()) {
+                statement.execute("SET session_replication_role = 'replica'");
+                try {
+                    statement.executeUpdate("DELETE FROM customer_account_product_channel_branch_limit_snapshots "
+                            + "WHERE product_id IN (SELECT product_id FROM account_products WHERE product_code LIKE '"
+                            + PRODUCT_PREFIX + "%')");
+                    statement.executeUpdate("DELETE FROM account_product_channel_branch_limits "
+                            + "WHERE product_id IN (SELECT product_id FROM account_products WHERE product_code LIKE '"
+                            + PRODUCT_PREFIX + "%')");
+                    statement.executeUpdate("DELETE FROM account_product_currencies "
+                            + "WHERE product_id IN (SELECT product_id FROM account_products WHERE product_code LIKE '"
+                            + PRODUCT_PREFIX + "%')");
+                    statement.executeUpdate("DELETE FROM account_products WHERE product_code LIKE '"
+                            + PRODUCT_PREFIX + "%'");
+                } finally {
+                    statement.execute("SET session_replication_role = 'origin'");
+                }
+            }
+            return null;
+        });
     }
 }
