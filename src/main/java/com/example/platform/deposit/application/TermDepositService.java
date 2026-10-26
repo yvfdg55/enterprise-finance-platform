@@ -8,6 +8,8 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -48,11 +50,13 @@ public class TermDepositService {
     private final LedgerJournalService ledger;
     private final CustomerAccountBalanceService balances;
     private final TermDepositLiabilityAccountService liabilityAccounts;
+    private final TermDepositInterestExpenseAccountService interestExpenseAccounts;
 
     public TermDepositService(TermDepositRepository deposits, InterestRateRepository rates,
             CustomerAccountRepository accounts, PrivacyAuthorizationPolicy privacy, AuditEventService audit,
             LedgerJournalService ledger, CustomerAccountBalanceService balances,
-            TermDepositLiabilityAccountService liabilityAccounts) {
+            TermDepositLiabilityAccountService liabilityAccounts,
+            TermDepositInterestExpenseAccountService interestExpenseAccounts) {
         this.deposits = deposits;
         this.rates = rates;
         this.accounts = accounts;
@@ -61,6 +65,7 @@ public class TermDepositService {
         this.ledger = ledger;
         this.balances = balances;
         this.liabilityAccounts = liabilityAccounts;
+        this.interestExpenseAccounts = interestExpenseAccounts;
     }
 
     @Transactional
@@ -165,6 +170,55 @@ public class TermDepositService {
                 funded.depositId(), "TERM_DEPOSIT", funded.customerAccountId(), null, "DRAFT", "ACTIVE",
                 AuditOutcome.SUCCESS, "TERM_DEPOSIT_FUNDED", "TERM_DEPOSIT_FUNDED"));
         return funded;
+    }
+
+    @Transactional
+    public TermDepositRecord mature(UUID depositId, String idempotencyKey) {
+        IdentityPrincipal actor = requireActor("deposits:settle:own", "deposits:settle:any");
+        requirePrivacy();
+        if (depositId == null || idempotencyKey == null || !KEY.matcher(idempotencyKey).matches()) {
+            throw error(HttpStatus.BAD_REQUEST, "TERM_DEPOSIT_SETTLEMENT_INVALID", "error.deposit.settlement_invalid");
+        }
+        TermDepositRecord deposit = deposits.findById(depositId, true).orElseThrow(() ->
+                error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_NOT_FOUND", "error.deposit.not_found"));
+        if (deposit.status() == TermDepositStatus.MATURED) {
+            return deposit;
+        }
+        if (deposit.status() != TermDepositStatus.ACTIVE) {
+            throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_STATE_INVALID", "error.deposit.state_invalid");
+        }
+        if (!deposit.ownerIdentityUserId().equals(actor.getUserId()) && !has("deposits:settle:any")) {
+            throw new AccessDeniedException("The term deposit is not owned by this identity");
+        }
+        if (LocalDate.now(ZoneOffset.UTC).isBefore(deposit.maturityDate())) {
+            throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_NOT_MATURE", "error.deposit.not_mature");
+        }
+        CustomerAccountRecord account = accounts.findAccount(deposit.customerAccountId(), true).orElseThrow(() ->
+                error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_ACCOUNT_NOT_FOUND", "error.deposit.account_not_found"));
+        BigDecimal interest = projectedInterest(deposit);
+        BigDecimal settlementAmount = deposit.principalAmount().add(interest);
+        UUID liabilityAccountId = liabilityAccounts.getOrCreate(deposit.currencyCode(), actor.getUserId());
+        List<JournalLineDraft> lines = new ArrayList<>();
+        lines.add(new JournalLineDraft(liabilityAccountId, LedgerLineSide.DEBIT, deposit.principalAmount(), "TERM_DEPOSIT_MATURITY"));
+        if (interest.signum() > 0) {
+            UUID expenseAccountId = interestExpenseAccounts.getOrCreate(deposit.currencyCode(), actor.getUserId());
+            lines.add(new JournalLineDraft(expenseAccountId, LedgerLineSide.DEBIT, interest, "TERM_DEPOSIT_INTEREST"));
+        }
+        lines.add(new JournalLineDraft(account.ledgerControlAccountId(), LedgerLineSide.CREDIT,
+                settlementAmount, "TERM_DEPOSIT_MATURITY"));
+        ledger.createAndPostInternal(new JournalDraft(deposit.currencyCode(), "CUSTOMER_ACCOUNT", account.accountId(),
+                "TERM_DEPOSIT_MATURITY", lines), "TERM_DEPOSIT_MATURITY|" + deposit.depositId() + "|" + idempotencyKey,
+                actor.getUserId(), true);
+        balances.assertAvailableAfterPosting(account.accountId());
+        if (deposits.markMatured(deposit.depositId()) != 1) {
+            throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_STATE_CONCURRENT", "error.deposit.state_concurrent");
+        }
+        TermDepositRecord matured = deposits.findById(deposit.depositId(), false).orElseThrow(() ->
+                error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_NOT_FOUND", "error.deposit.not_found"));
+        audit.record(AuditEventDraft.user(actor.getUserId(), "TERM_DEPOSIT.MATURED", "TERM_DEPOSIT",
+                matured.depositId(), "TERM_DEPOSIT", matured.customerAccountId(), null, "ACTIVE", "MATURED",
+                AuditOutcome.SUCCESS, "TERM_DEPOSIT_MATURED", "TERM_DEPOSIT_MATURED"));
+        return matured;
     }
 
     public BigDecimal projectedInterest(TermDepositRecord deposit) {

@@ -52,6 +52,13 @@ public class TermDepositRepository {
                 """, depositId);
     }
 
+    public int markMatured(UUID depositId) {
+        return jdbc.update("""
+                UPDATE term_deposits SET status = 'MATURED', updated_at = CURRENT_TIMESTAMP
+                WHERE deposit_id = ? AND status = 'ACTIVE' AND funding_state = 'FUNDED'
+                """, depositId);
+    }
+
     private TermDepositRecord map(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
         return new TermDepositRecord(rs.getObject("deposit_id", UUID.class),
                 rs.getObject("customer_account_id", UUID.class), rs.getObject("owner_identity_user_id", UUID.class),
