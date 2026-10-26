@@ -76,3 +76,6 @@ term-deposit:
     poll-interval: ${TERM_DEPOSIT_MATURITY_SCHEDULER_POLL_INTERVAL:300000}
     batch-size: ${TERM_DEPOSIT_MATURITY_SCHEDULER_BATCH_SIZE:25}
     actor-id: ${TERM_DEPOSIT_MATURITY_SCHEDULER_ACTOR_ID:}
+loans:
+  simulation:
+    enabled: ${LOANS_SIMULATION_ENABLED:false}

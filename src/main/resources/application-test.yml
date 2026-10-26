@@ -22,3 +22,7 @@ kyc:
 workflow:
   expiry:
     poll-interval: 3600000
+
+loans:
+  simulation:
+    enabled: true
