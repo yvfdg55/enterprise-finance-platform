@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import com.example.platform.accounts.application.CustomerAccountLedgerMappingService;
 import com.example.platform.accounts.application.CustomerAccountService;
+import com.example.platform.balance.application.CustomerAccountBalanceService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -27,11 +28,13 @@ public class CustomerAccountController {
 
     private final CustomerAccountService accounts;
     private final CustomerAccountLedgerMappingService mappings;
+    private final CustomerAccountBalanceService balances;
 
     public CustomerAccountController(CustomerAccountService accounts,
-            CustomerAccountLedgerMappingService mappings) {
+            CustomerAccountLedgerMappingService mappings, CustomerAccountBalanceService balances) {
         this.accounts = accounts;
         this.mappings = mappings;
+        this.balances = balances;
     }
 
     @PostMapping
@@ -48,20 +51,37 @@ public class CustomerAccountController {
         return CustomerAccountResponse.from(accounts.get(accountId));
     }
 
+    @GetMapping
+    public java.util.List<CustomerAccountResponse> list() {
+        return accounts.listAccessible().stream().map(CustomerAccountResponse::from).toList();
+    }
+
     @GetMapping("/{accountId}/balance")
     public CustomerAccountBalanceResponse balance(@PathVariable UUID accountId) {
-        var result = accounts.readBalance(accountId);
-        return new CustomerAccountBalanceResponse(result.account().accountId(), result.account().accountNumber(),
-                result.account().baseCurrency(), result.amount(), "POSTED_LEDGER_AND_SUBLEDGER");
+        var account = accounts.get(accountId);
+        var result = balances.readBalance(accountId);
+        return new CustomerAccountBalanceResponse(result.accountId(), account.accountNumber(),
+                result.currencyCode(), result.accountingBalance(), result.activeReservations(),
+                result.overdraftLimit(), result.availableBalance(), result.calculatedAt(),
+                "POSTED_LEDGER_AND_SUBLEDGER");
+    }
+
+    @GetMapping("/{accountId}/reservations")
+    public java.util.List<CustomerAccountReservationResponse> reservations(@PathVariable UUID accountId) {
+        return balances.readReservations(accountId).stream()
+                .map(CustomerAccountReservationResponse::from).toList();
     }
 
     @GetMapping("/{accountId}/transactions")
     public CustomerAccountStatementResponse transactions(@PathVariable UUID accountId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
+            @RequestParam(required = false) String side,
+            @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") @Min(0) @Max(100_000) int page,
             @RequestParam(defaultValue = "50") @Min(1) @Max(100) int size) {
-        return CustomerAccountStatementResponse.from(accounts.readStatement(accountId, fromDate, toDate, page, size));
+        return CustomerAccountStatementResponse.from(accounts.readStatement(accountId, fromDate, toDate,
+                side, status, page, size));
     }
 
     @PostMapping("/{accountId}/activate")

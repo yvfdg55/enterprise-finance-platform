@@ -130,6 +130,41 @@ public class LedgerJournalService {
         return load(entry.entryId());
     }
 
+    /** Internal trusted caller used by the atomic transfer workflow; all ledger validation remains unchanged. */
+    @Transactional
+    public LedgerEntryRecord createAndPostInternal(JournalDraft draft, String idempotencyKey, UUID actorId) {
+        return createAndPostInternal(draft, idempotencyKey, actorId, true);
+    }
+
+    /** Internal variant for workflows that link several posted entries before the subledger check. */
+    @Transactional
+    public LedgerEntryRecord createAndPostInternal(JournalDraft draft, String idempotencyKey,
+            UUID actorId, boolean publishPostingEvent) {
+        if (actorId == null) {
+            throw entryInvalid();
+        }
+        NormalizedDraft normalized = normalize(draft);
+        String keyHash = hashRequiredKey(idempotencyKey);
+        String requestHash = hashDraft(normalized);
+        LedgerEntryRecord previous = claimOrReturn(keyHash, requestHash);
+        if (previous != null) {
+            return previous;
+        }
+        validateBalanced(normalized.lines(), normalized.policy());
+        validateAccounts(normalized.lines(), true, false);
+        LedgerEntryRecord entry = insertDraft(normalized, actorId, null);
+        recordCreated(actorId, entry);
+        postEntry(entry, normalized.lines(), actorId, publishPostingEvent);
+        linkIdempotency(keyHash, entry.entryId());
+        if (!publishPostingEvent) {
+            // The trusted caller will create all required subledger movements before commit.
+            recordPosted(actorId, entry, null);
+            return load(entry.entryId());
+        }
+        recordPosted(actorId, entry, null);
+        return load(entry.entryId());
+    }
+
     @Transactional
     public LedgerEntryRecord reversePostedEntry(UUID originalEntryId, String reasonCode, String idempotencyKey) {
         UUID actorId = LedgerAuthorization.require("ledger:entries:reverse");
@@ -249,14 +284,21 @@ public class LedgerJournalService {
     }
 
     private void postEntry(LedgerEntryRecord entry, List<LedgerLineRecord> lines, UUID actorId) {
+        postEntry(entry, lines, actorId, true);
+    }
+
+    private void postEntry(LedgerEntryRecord entry, List<LedgerLineRecord> lines, UUID actorId,
+            boolean publishPostingEvent) {
         validateBalanced(lines, requirePolicy(entry.currencyCode()));
         boolean reversal = entry.reversalOfEntryId() != null;
         validateAccounts(lines, true, reversal);
         if (entries.post(entry.entryId(), actorId, java.sql.Timestamp.from(Instant.now())) != 1) {
             throw entryStateInvalid();
         }
-        events.publishEvent(new LedgerEntryPostedEvent(entry.entryId(), entry.sourceCode(),
-                entry.sourceId(), entry.reversalOfEntryId()));
+        if (publishPostingEvent) {
+            events.publishEvent(new LedgerEntryPostedEvent(entry.entryId(), entry.sourceCode(),
+                    entry.sourceId(), entry.reversalOfEntryId()));
+        }
     }
 
     private LedgerEntryRecord insertDraft(NormalizedDraft draft, UUID actorId, UUID reversalOf) {

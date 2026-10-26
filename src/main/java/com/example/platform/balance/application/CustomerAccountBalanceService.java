@@ -74,6 +74,15 @@ public class CustomerAccountBalanceService implements CustomerAccountBalanceHold
     }
 
     @Transactional
+    public java.util.List<CustomerAccountBalanceReservation> readReservations(UUID accountId) {
+        IdentityPrincipal actor = requireActor("accounts:balance:read:own", "accounts:balance:read:any");
+        CustomerAccountRecord account = requireAccount(accountId, true);
+        requireOwnershipOrAny(actor, account, "accounts:balance:read:own", "accounts:balance:read:any");
+        expireDue(account, Instant.now());
+        return balances.findReservations(accountId);
+    }
+
+    @Transactional
     public CustomerAccountBalanceReservation createReservation(UUID accountId, BigDecimal requestedAmount,
             String currencyCode, String reasonCode, String sourceType, UUID sourceId,
             Instant expiresAt, String idempotencyKey) {

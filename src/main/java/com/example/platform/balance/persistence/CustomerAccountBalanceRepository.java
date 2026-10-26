@@ -82,6 +82,17 @@ public class CustomerAccountBalanceRepository {
         return jdbc.query(sql, this::mapReservation, reservationId).stream().findFirst();
     }
 
+    public List<CustomerAccountBalanceReservation> findReservations(UUID accountId) {
+        return jdbc.query("""
+                SELECT reservation_id, account_id, amount, currency_code, reason_code, source_type, source_id,
+                       status, created_by_user_id, created_at, expires_at, released_at, captured_at, expired_at,
+                       capture_ledger_entry_id
+                FROM customer_account_balance_reservations
+                WHERE account_id = ?
+                ORDER BY created_at DESC, reservation_id DESC
+                """, this::mapReservation, accountId);
+    }
+
     public int insertReservation(CustomerAccountBalanceReservation reservation) {
         return jdbc.update("""
                 INSERT INTO customer_account_balance_reservations(

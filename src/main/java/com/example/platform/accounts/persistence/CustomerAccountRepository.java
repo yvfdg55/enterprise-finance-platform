@@ -159,6 +159,27 @@ public class CustomerAccountRepository {
         return jdbc.query(sql, accountMapper(), accountId).stream().findFirst();
     }
 
+    public List<CustomerAccountRecord> findAccountsForOwner(UUID ownerIdentityUserId) {
+        return jdbc.query(accountListSql() + " WHERE p.identity_user_id = ? ORDER BY a.account_number",
+                accountMapper(), ownerIdentityUserId);
+    }
+
+    public List<CustomerAccountRecord> findAllAccounts() {
+        return jdbc.query(accountListSql() + " ORDER BY a.account_number", accountMapper());
+    }
+
+    private String accountListSql() {
+        return """
+                SELECT a.account_id, a.account_number, a.customer_profile_id, p.identity_user_id AS owner_identity_user_id,
+                       a.account_type, a.product_id, a.opening_branch_id, a.current_branch_id, a.base_currency,
+                       a.ledger_control_account_id, a.status,
+                       a.open_workflow_request_id, a.last_workflow_request_id, a.created_by_user_id,
+                       a.created_at, a.updated_at
+                FROM customer_accounts a
+                JOIN customer_profiles p ON p.id = a.customer_profile_id
+                """;
+    }
+
     public int insertWorkflowAction(UUID workflowRequestId, UUID accountId, String actionType, UUID actorId) {
         return jdbc.update("""
                 INSERT INTO customer_account_workflow_actions(
@@ -201,6 +222,11 @@ public class CustomerAccountRepository {
 
     public List<CustomerAccountStatementEntry> findStatementPage(UUID accountId, Instant fromInclusive,
             Instant toExclusive, int page, int size) {
+        return findStatementPage(accountId, fromInclusive, toExclusive, null, null, page, size);
+    }
+
+    public List<CustomerAccountStatementEntry> findStatementPage(UUID accountId, Instant fromInclusive,
+            Instant toExclusive, String side, String entryStatus, int page, int size) {
         long offset = (long) page * size;
         StringBuilder sql = new StringBuilder("""
                 SELECT m.movement_id, m.ledger_entry_id, m.reversal_of_movement_id, m.currency_code,
@@ -219,6 +245,14 @@ public class CustomerAccountRepository {
             sql.append(" AND e.posted_at < ?");
             parameters.add(Timestamp.from(toExclusive));
         }
+        if (side != null) {
+            sql.append(" AND m.side = ?");
+            parameters.add(side);
+        }
+        if (entryStatus != null) {
+            sql.append(" AND e.status = ?");
+            parameters.add(entryStatus);
+        }
         sql.append(" ORDER BY e.posted_at DESC, m.movement_id DESC LIMIT ? OFFSET ?");
         parameters.add(size);
         parameters.add(offset);
@@ -232,6 +266,11 @@ public class CustomerAccountRepository {
     }
 
     public long countStatementEntries(UUID accountId, Instant fromInclusive, Instant toExclusive) {
+        return countStatementEntries(accountId, fromInclusive, toExclusive, null, null);
+    }
+
+    public long countStatementEntries(UUID accountId, Instant fromInclusive, Instant toExclusive,
+            String side, String entryStatus) {
         StringBuilder sql = new StringBuilder("""
                 SELECT COUNT(*)
                 FROM customer_account_ledger_movements m
@@ -247,6 +286,14 @@ public class CustomerAccountRepository {
         if (toExclusive != null) {
             sql.append(" AND e.posted_at < ?");
             parameters.add(Timestamp.from(toExclusive));
+        }
+        if (side != null) {
+            sql.append(" AND m.side = ?");
+            parameters.add(side);
+        }
+        if (entryStatus != null) {
+            sql.append(" AND e.status = ?");
+            parameters.add(entryStatus);
         }
         Long count = jdbc.queryForObject(sql.toString(), Long.class, parameters.toArray());
         return count == null ? 0 : count;

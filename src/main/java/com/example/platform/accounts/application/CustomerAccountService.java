@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.ZoneId;
 import java.util.Set;
+import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -232,6 +233,22 @@ public class CustomerAccountService {
     }
 
     @Transactional(readOnly = true)
+    public List<CustomerAccountRecord> listAccessible() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        IdentityPrincipal actor = principal(authentication);
+        if (actor == null || !privacy.mayAccess(authentication, "CUSTOMER_ACCOUNT")) {
+            throw new AccessDeniedException("The account data classification does not allow this access");
+        }
+        if (hasAuthority(authentication, "accounts:read:any")) {
+            return accounts.findAllAccounts();
+        }
+        if (!hasAuthority(authentication, "accounts:read:own")) {
+            throw new AccessDeniedException("The required customer-account read authority is missing");
+        }
+        return accounts.findAccountsForOwner(actor.getUserId());
+    }
+
+    @Transactional(readOnly = true)
     public AccountBalance readBalance(UUID accountId) {
         CustomerAccountRecord account = requireAccount(accountId, false);
         requireAccountRead(account, "accounts:balance:read:own", "accounts:balance:read:any", true);
@@ -241,12 +258,24 @@ public class CustomerAccountService {
     @Transactional(readOnly = true)
     public CustomerAccountStatementPage readStatement(UUID accountId, LocalDate fromDate, LocalDate toDate,
             int page, int size) {
+        return readStatement(accountId, fromDate, toDate, null, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public CustomerAccountStatementPage readStatement(UUID accountId, LocalDate fromDate, LocalDate toDate,
+            String side, String entryStatus, int page, int size) {
         if (page < 0 || size < 1 || size > 100) {
             throw badRequest("CUSTOMER_ACCOUNT_REQUEST_INVALID", "error.accounts.request_invalid");
         }
         if ((fromDate == null) != (toDate == null) || (fromDate != null && fromDate.isAfter(toDate))) {
             throw badRequest("CUSTOMER_ACCOUNT_STATEMENT_PERIOD_INVALID",
                     "error.accounts.statement_period_invalid");
+        }
+        if (side != null && !Set.of("DEBIT", "CREDIT").contains(side)) {
+            throw badRequest("CUSTOMER_ACCOUNT_REQUEST_INVALID", "error.accounts.request_invalid");
+        }
+        if (entryStatus != null && !Set.of("POSTED", "REVERSED").contains(entryStatus)) {
+            throw badRequest("CUSTOMER_ACCOUNT_REQUEST_INVALID", "error.accounts.request_invalid");
         }
         CustomerAccountRecord account = requireAccount(accountId, false);
         requireAccountRead(account, "accounts:read:own", "accounts:read:any", false);
@@ -257,8 +286,8 @@ public class CustomerAccountService {
         BigDecimal closingBalance = toExclusive == null ? null
                 : accounts.statementBalanceAt(account.accountId(), toExclusive);
         return new CustomerAccountStatementPage(
-                accounts.findStatementPage(account.accountId(), fromInclusive, toExclusive, page, size),
-                accounts.countStatementEntries(account.accountId(), fromInclusive, toExclusive), page, size,
+                accounts.findStatementPage(account.accountId(), fromInclusive, toExclusive, side, entryStatus, page, size),
+                accounts.countStatementEntries(account.accountId(), fromInclusive, toExclusive, side, entryStatus), page, size,
                 fromDate, toDate, openingBalance, closingBalance);
     }
 

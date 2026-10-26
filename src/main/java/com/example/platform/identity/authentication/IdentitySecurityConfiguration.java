@@ -56,6 +56,8 @@ public class IdentitySecurityConfiguration {
                         .requestMatchers("/api/workflows/**").authenticated()
                         .requestMatchers("/api/privacy/**").authenticated()
                         .requestMatchers("/api/accounts/**").authenticated()
+                        .requestMatchers("/api/transfers/**").authenticated()
+                        .requestMatchers("/api/operations/**").authenticated()
                         .requestMatchers("/api/customers/**").authenticated()
                         .requestMatchers("/api/kyc/**").authenticated()
                         .requestMatchers("/api/identity/**").hasAuthority("identity:read")
