@@ -31,6 +31,9 @@ import com.example.platform.ledger.application.JournalDraft;
 import com.example.platform.ledger.application.JournalLineDraft;
 import com.example.platform.ledger.application.LedgerJournalService;
 import com.example.platform.ledger.domain.LedgerLineSide;
+import com.example.platform.workflow.api.CreateWorkflowRequest;
+import com.example.platform.workflow.api.WorkflowRequestResponse;
+import com.example.platform.workflow.application.WorkflowService;
 import com.example.platform.privacy.authorization.PrivacyAuthorizationPolicy;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
@@ -51,12 +54,14 @@ public class TermDepositService {
     private final CustomerAccountBalanceService balances;
     private final TermDepositLiabilityAccountService liabilityAccounts;
     private final TermDepositInterestExpenseAccountService interestExpenseAccounts;
+    private final WorkflowService workflows;
 
     public TermDepositService(TermDepositRepository deposits, InterestRateRepository rates,
             CustomerAccountRepository accounts, PrivacyAuthorizationPolicy privacy, AuditEventService audit,
             LedgerJournalService ledger, CustomerAccountBalanceService balances,
             TermDepositLiabilityAccountService liabilityAccounts,
-            TermDepositInterestExpenseAccountService interestExpenseAccounts) {
+            TermDepositInterestExpenseAccountService interestExpenseAccounts,
+            WorkflowService workflows) {
         this.deposits = deposits;
         this.rates = rates;
         this.accounts = accounts;
@@ -66,6 +71,7 @@ public class TermDepositService {
         this.balances = balances;
         this.liabilityAccounts = liabilityAccounts;
         this.interestExpenseAccounts = interestExpenseAccounts;
+        this.workflows = workflows;
     }
 
     @Transactional
@@ -222,11 +228,36 @@ public class TermDepositService {
     }
 
     @Transactional
-    public TermDepositRecord closeEarly(UUID depositId, String idempotencyKey) {
-        IdentityPrincipal actor = requireActor("deposits:close:own", "deposits:close:any");
+    public WorkflowRequestResponse requestEarlyClose(UUID depositId, String reasonCode) {
+        IdentityPrincipal actor = requireActor("deposits:close:own");
         requirePrivacy();
-        if (depositId == null || idempotencyKey == null || !KEY.matcher(idempotencyKey).matches()) {
+        if (depositId == null || reasonCode == null || !reasonCode.matches("[A-Z][A-Z0-9_-]{0,63}")) {
             throw error(HttpStatus.BAD_REQUEST, "TERM_DEPOSIT_EARLY_CLOSE_INVALID", "error.deposit.early_close_invalid");
+        }
+        TermDepositRecord deposit = deposits.findById(depositId, false).orElseThrow(() ->
+                error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_NOT_FOUND", "error.deposit.not_found"));
+        if (deposit.status() != TermDepositStatus.ACTIVE) {
+            throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_STATE_INVALID", "error.deposit.state_invalid");
+        }
+        if (!deposit.ownerIdentityUserId().equals(actor.getUserId())) {
+            throw new AccessDeniedException("The term deposit is not owned by this identity");
+        }
+        if (!LocalDate.now(ZoneOffset.UTC).isBefore(deposit.maturityDate())) {
+            throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_ALREADY_MATURE", "error.deposit.already_mature");
+        }
+        return workflows.create(new CreateWorkflowRequest("TERM_DEPOSIT_EARLY_CLOSE", depositId,
+                actor.getUserId(), reasonCode, 1440));
+    }
+
+    @Transactional
+    public TermDepositRecord closeEarly(UUID depositId, UUID workflowRequestId, String idempotencyKey) {
+        IdentityPrincipal actor = requireActor("deposits:close:approve", "deposits:close:any");
+        requirePrivacy();
+        if (depositId == null || workflowRequestId == null || idempotencyKey == null || !KEY.matcher(idempotencyKey).matches()) {
+            throw error(HttpStatus.BAD_REQUEST, "TERM_DEPOSIT_EARLY_CLOSE_INVALID", "error.deposit.early_close_invalid");
+        }
+        if (!workflows.isApprovedForResource(workflowRequestId, "TERM_DEPOSIT_EARLY_CLOSE", "TERM_DEPOSIT", depositId)) {
+            throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_WORKFLOW_NOT_APPROVED", "error.deposit.workflow_not_approved");
         }
         TermDepositRecord deposit = deposits.findById(depositId, true).orElseThrow(() ->
                 error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_NOT_FOUND", "error.deposit.not_found"));
@@ -235,9 +266,6 @@ public class TermDepositService {
         }
         if (deposit.status() != TermDepositStatus.ACTIVE) {
             throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_STATE_INVALID", "error.deposit.state_invalid");
-        }
-        if (!deposit.ownerIdentityUserId().equals(actor.getUserId()) && !has("deposits:close:any")) {
-            throw new AccessDeniedException("The term deposit is not owned by this identity");
         }
         if (!LocalDate.now(ZoneOffset.UTC).isBefore(deposit.maturityDate())) {
             throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_ALREADY_MATURE", "error.deposit.already_mature");

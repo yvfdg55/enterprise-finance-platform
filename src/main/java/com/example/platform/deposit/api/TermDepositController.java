@@ -4,6 +4,7 @@ import java.util.UUID;
 
 import com.example.platform.deposit.application.OpenTermDepositCommand;
 import com.example.platform.deposit.application.TermDepositService;
+import com.example.platform.workflow.api.WorkflowRequestResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -51,9 +52,15 @@ public class TermDepositController {
     }
 
     @PostMapping("/{depositId}/close-early")
-    public TermDepositResponse closeEarly(@PathVariable UUID depositId,
-            @RequestParam String idempotencyKey) {
-        var deposit = deposits.closeEarly(depositId, idempotencyKey);
+    public WorkflowRequestResponse requestEarlyClose(@PathVariable UUID depositId,
+            @RequestParam String reasonCode) {
+        return deposits.requestEarlyClose(depositId, reasonCode);
+    }
+
+    @PostMapping("/{depositId}/close-early/execute")
+    public TermDepositResponse executeEarlyClose(@PathVariable UUID depositId,
+            @RequestParam UUID workflowRequestId, @RequestParam String idempotencyKey) {
+        var deposit = deposits.closeEarly(depositId, workflowRequestId, idempotencyKey);
         return TermDepositResponse.from(deposit, deposits.projectedInterest(deposit));
     }
 }

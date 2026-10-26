@@ -45,6 +45,7 @@ class TermDepositServiceTests {
     @Mock com.example.platform.balance.application.CustomerAccountBalanceService balances;
     @Mock TermDepositLiabilityAccountService liabilityAccounts;
     @Mock TermDepositInterestExpenseAccountService interestExpenseAccounts;
+    @Mock com.example.platform.workflow.application.WorkflowService workflows;
     @Mock IdentityPrincipal actor;
 
     @AfterEach
@@ -69,7 +70,7 @@ class TermDepositServiceTests {
                 stored[0] == null ? Optional.empty() : Optional.of(stored[0]));
         when(deposits.insert(any())).thenAnswer(invocation -> { stored[0] = invocation.getArgument(0); return 1; });
 
-        TermDepositService service = new TermDepositService(deposits, rates, accounts, privacy, audit, ledger, balances, liabilityAccounts, interestExpenseAccounts);
+        TermDepositService service = new TermDepositService(deposits, rates, accounts, privacy, audit, ledger, balances, liabilityAccounts, interestExpenseAccounts, workflows);
         OpenTermDepositCommand command = new OpenTermDepositCommand(accountId, rateId, new BigDecimal("1000.00"), 30,
                 "deposit-key-1");
         TermDepositRecord first = service.open(command);
@@ -95,7 +96,7 @@ class TermDepositServiceTests {
                 null, "ACTUAL_365", "DAILY", LocalDate.now().minusDays(1), null, java.util.List.of(), ownerId, Instant.now());
         when(rates.findById(rateId)).thenReturn(Optional.of(rate));
 
-        assertThrows(TermDepositException.class, () -> new TermDepositService(deposits, rates, accounts, privacy, audit, ledger, balances, liabilityAccounts, interestExpenseAccounts)
+        assertThrows(TermDepositException.class, () -> new TermDepositService(deposits, rates, accounts, privacy, audit, ledger, balances, liabilityAccounts, interestExpenseAccounts, workflows)
                 .open(new OpenTermDepositCommand(accountId, rateId, new BigDecimal("1000"), 30, "deposit-key-1")));
     }
 
