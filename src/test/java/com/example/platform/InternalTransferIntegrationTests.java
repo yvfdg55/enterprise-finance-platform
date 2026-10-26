@@ -23,6 +23,8 @@ import com.example.platform.accounts.application.CustomerAccountService;
 import com.example.platform.customer.domain.CustomerProfile;
 import com.example.platform.customer.domain.CustomerType;
 import com.example.platform.customer.persistence.CustomerProfileRepository;
+import com.example.platform.deposit.application.TermDepositLiabilityAccountService;
+import com.example.platform.deposit.application.TermDepositService;
 import com.example.platform.deposit.domain.TermDepositRecord;
 import com.example.platform.deposit.persistence.TermDepositRepository;
 import com.example.platform.identity.authentication.IdentityPrincipal;
@@ -97,6 +99,8 @@ class InternalTransferIntegrationTests {
     @Autowired private InternalTransferService transfers;
     @Autowired private CommitAcknowledgementFaultTransactionManager commitFaultManager;
     @Autowired private TermDepositRepository termDeposits;
+    @Autowired private TermDepositService termDepositService;
+    @Autowired private TermDepositLiabilityAccountService termDepositLiabilityAccounts;
 
     private UUID platformId;
     private UUID ownerId;
@@ -379,6 +383,97 @@ class InternalTransferIntegrationTests {
     }
 
     @Test
+    void maturitySchedulerPostsPrincipalAndInterestOnceAndCreditsCustomerBalance() {
+        UUID depositId = createFundedDueDeposit();
+        UUID liabilityAccountId = jdbc.queryForObject("SELECT account_id FROM ledger_accounts WHERE account_code = ?",
+                UUID.class, "TERM.DEPOSITS." + CURRENCY);
+
+        assertEquals(0, balances.readBalance(sourceAccountId).accountingBalance()
+                .compareTo(new BigDecimal("15.00")));
+        assertEquals(1, termDepositService.settleDueDeposits(platformId, 10));
+
+        TermDepositRecord matured = termDeposits.findById(depositId).orElseThrow();
+        assertEquals(com.example.platform.deposit.domain.TermDepositStatus.MATURED, matured.status());
+        assertEquals(0, balances.readBalance(sourceAccountId).accountingBalance()
+                .compareTo(new BigDecimal("25.04")));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries
+                WHERE source_code = 'CUSTOMER_ACCOUNT' AND source_id = ? AND reason_code = 'TERM_DEPOSIT_MATURITY'
+                """, Integer.class, sourceAccountId));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_ledger_movements m
+                JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
+                WHERE m.account_id = ? AND e.reason_code = 'TERM_DEPOSIT_MATURITY'
+                """, Integer.class, sourceAccountId));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries e
+                JOIN ledger_journal_lines l ON l.entry_id = e.entry_id
+                WHERE e.reason_code = 'TERM_DEPOSIT_MATURITY' AND l.account_id = ?
+                  AND l.side = 'DEBIT' AND l.amount = 10.00
+                """, Integer.class, liabilityAccountId));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries e
+                JOIN ledger_journal_lines l ON l.entry_id = e.entry_id
+                JOIN ledger_accounts a ON a.account_id = l.account_id
+                WHERE e.reason_code = 'TERM_DEPOSIT_MATURITY' AND a.account_code = ?
+                  AND l.side = 'DEBIT' AND l.amount = 0.04
+                """, Integer.class, "TERM.INTEREST.EXPENSE." + CURRENCY));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries e
+                JOIN ledger_journal_lines l ON l.entry_id = e.entry_id
+                WHERE e.reason_code = 'TERM_DEPOSIT_MATURITY' AND l.account_id = ?
+                  AND l.side = 'CREDIT' AND l.amount = 10.04
+                """, Integer.class, controlAccountId));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM audit_events
+                WHERE event_type = 'TERM_DEPOSIT.MATURED' AND subject_id = ?
+                """, Integer.class, depositId));
+
+        assertEquals(0, termDepositService.settleDueDeposits(platformId, 10));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries
+                WHERE source_code = 'CUSTOMER_ACCOUNT' AND source_id = ? AND reason_code = 'TERM_DEPOSIT_MATURITY'
+                """, Integer.class, sourceAccountId));
+        assertEquals(0, balances.readBalance(sourceAccountId).accountingBalance()
+                .compareTo(new BigDecimal("25.04")));
+    }
+
+    @Test
+    void concurrentSchedulerRunsSettleOneDueDepositExactlyOnce() throws Exception {
+        UUID depositId = createFundedDueDeposit();
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            List<Future<Integer>> results = new ArrayList<>();
+            for (int worker = 0; worker < 2; worker++) {
+                results.add(executor.submit(() -> {
+                    ready.countDown();
+                    if (!start.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Maturity scheduler race start timed out");
+                    }
+                    return termDepositService.settleDueDeposits(platformId, 1);
+                }));
+            }
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            int settledTotal = results.get(0).get(30, TimeUnit.SECONDS)
+                    + results.get(1).get(30, TimeUnit.SECONDS);
+            assertEquals(1, settledTotal);
+        } finally {
+            start.countDown();
+        }
+
+        assertEquals(com.example.platform.deposit.domain.TermDepositStatus.MATURED,
+                termDeposits.findById(depositId).orElseThrow().status());
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries
+                WHERE source_code = 'CUSTOMER_ACCOUNT' AND source_id = ? AND reason_code = 'TERM_DEPOSIT_MATURITY'
+                """, Integer.class, sourceAccountId));
+        assertEquals(0, balances.readBalance(sourceAccountId).accountingBalance()
+                .compareTo(new BigDecimal("25.04")));
+    }
+
+    @Test
     void replayingSameIdempotencyKeyReturnsCompletedTransferWithoutDuplicateLedgerWork() {
         setActor(platformId);
         InternalTransferCommand command = new InternalTransferCommand(sourceAccountId, destinationAccountId,
@@ -488,13 +583,26 @@ class InternalTransferIntegrationTests {
                     INSERT INTO term_deposits(deposit_id, customer_account_id, owner_identity_user_id, rate_version_id,
                         principal_amount, annual_rate, day_count_basis, currency_code, term_days, start_date,
                         maturity_date, status, funding_state, idempotency_key_hash, request_hash, created_by_user_id)
-                    VALUES (?, ?, ?, ?, 100.00, 0.05, 'ACTUAL_365', ?, 30, CURRENT_DATE - 31,
+                    VALUES (?, ?, ?, ?, 10.00, 0.05, 'ACTUAL_365', ?, 30, CURRENT_DATE - 31,
                         CURRENT_DATE - 1, 'ACTIVE', 'FUNDED', ?, ?, ?)
                     """, depositId, sourceAccountId, ownerId, rateVersionId, CURRENCY,
                     hashFixture(), hashFixture(), platformId);
             depositIds.add(depositId);
         }
         return depositIds;
+    }
+
+    private UUID createFundedDueDeposit() {
+        UUID depositId = insertDueDepositFixtures(1).getFirst();
+        UUID liabilityAccountId = termDepositLiabilityAccounts.getOrCreate(CURRENCY, platformId);
+        setActor(platformId);
+        BigDecimal principal = new BigDecimal("10.00");
+        journals.createAndPost(new JournalDraft(CURRENCY, "CUSTOMER_ACCOUNT", sourceAccountId,
+                "TERM_DEPOSIT_FUNDING", List.of(
+                        new JournalLineDraft(controlAccountId, LedgerLineSide.DEBIT, principal, "TERM_DEPOSIT_FUNDING"),
+                        new JournalLineDraft(liabilityAccountId, LedgerLineSide.CREDIT, principal, "TERM_DEPOSIT_FUNDING"))),
+                "term-deposit-seed-" + UUID.randomUUID());
+        return depositId;
     }
 
     private String hashFixture() {

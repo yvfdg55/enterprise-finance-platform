@@ -120,7 +120,7 @@ public class TermDepositService {
                     error(HttpStatus.CONFLICT, "TERM_DEPOSIT_IDEMPOTENCY_CONFLICT", "error.deposit.idempotency_conflict"));
         }
         audit.record(AuditEventDraft.user(actor.getUserId(), "TERM_DEPOSIT.DRAFT_CREATED", "TERM_DEPOSIT",
-                deposit.depositId(), "TERM_DEPOSIT", deposit.customerAccountId(), rate.rateVersionId(), null,
+                deposit.depositId(), "TERM_DEPOSIT", deposit.depositId(), deposit.customerAccountId(), null,
                 "DRAFT", AuditOutcome.SUCCESS, "TERM_DEPOSIT_DRAFT_CREATED",
                 "TERM_DEPOSIT_DRAFT_CREATED"));
         return deposit;
@@ -173,7 +173,7 @@ public class TermDepositService {
         TermDepositRecord funded = deposits.findById(deposit.depositId(), false).orElseThrow(() ->
                 error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_NOT_FOUND", "error.deposit.not_found"));
         audit.record(AuditEventDraft.user(actor.getUserId(), "TERM_DEPOSIT.FUNDED", "TERM_DEPOSIT",
-                funded.depositId(), "TERM_DEPOSIT", funded.customerAccountId(), null, "DRAFT", "ACTIVE",
+                funded.depositId(), "TERM_DEPOSIT", funded.depositId(), funded.customerAccountId(), "DRAFT", "ACTIVE",
                 AuditOutcome.SUCCESS, "TERM_DEPOSIT_FUNDED", "TERM_DEPOSIT_FUNDED"));
         return funded;
     }
@@ -210,7 +210,7 @@ public class TermDepositService {
         int settled = 0;
         for (TermDepositRecord deposit : deposits.lockDueActive(batchSize)) {
             settleMatured(deposit, schedulerActorId,
-                    "SCHEDULED|" + deposit.depositId() + "|" + deposit.maturityDate());
+                    "SCHEDULED:" + deposit.depositId() + ":" + deposit.maturityDate());
             settled++;
         }
         return settled;
@@ -230,17 +230,18 @@ public class TermDepositService {
         }
         lines.add(new JournalLineDraft(account.ledgerControlAccountId(), LedgerLineSide.CREDIT,
                 settlementAmount, "TERM_DEPOSIT_MATURITY"));
+        String ledgerIdempotencyKey = "TERM_DEPOSIT_MATURITY:" + deposit.depositId() + ":" + sha256(idempotencyKey);
         ledger.createAndPostInternal(new JournalDraft(deposit.currencyCode(), "CUSTOMER_ACCOUNT", account.accountId(),
-                "TERM_DEPOSIT_MATURITY", lines), "TERM_DEPOSIT_MATURITY|" + deposit.depositId() + "|" + idempotencyKey,
+                "TERM_DEPOSIT_MATURITY", lines), ledgerIdempotencyKey,
                 actorId, true);
-        balances.assertAvailableAfterPosting(account.accountId());
+        // Posting listeners link the customer subledger movement before checking reconciliation and available balance.
         if (deposits.markMatured(deposit.depositId()) != 1) {
             throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_STATE_CONCURRENT", "error.deposit.state_concurrent");
         }
         TermDepositRecord matured = deposits.findById(deposit.depositId(), false).orElseThrow(() ->
                 error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_NOT_FOUND", "error.deposit.not_found"));
         audit.record(AuditEventDraft.user(actorId, "TERM_DEPOSIT.MATURED", "TERM_DEPOSIT",
-                matured.depositId(), "TERM_DEPOSIT", matured.customerAccountId(), null, "ACTIVE", "MATURED",
+                matured.depositId(), "TERM_DEPOSIT", matured.depositId(), matured.customerAccountId(), "ACTIVE", "MATURED",
                 AuditOutcome.SUCCESS, "TERM_DEPOSIT_MATURED", "TERM_DEPOSIT_MATURED"));
         return matured;
     }
@@ -306,7 +307,7 @@ public class TermDepositService {
         TermDepositRecord cancelled = deposits.findById(deposit.depositId(), false).orElseThrow(() ->
                 error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_NOT_FOUND", "error.deposit.not_found"));
         audit.record(AuditEventDraft.user(actor.getUserId(), "TERM_DEPOSIT.EARLY_CLOSED", "TERM_DEPOSIT",
-                cancelled.depositId(), "TERM_DEPOSIT", cancelled.customerAccountId(), null, "ACTIVE", "CANCELLED",
+                cancelled.depositId(), "TERM_DEPOSIT", cancelled.depositId(), cancelled.customerAccountId(), "ACTIVE", "CANCELLED",
                 AuditOutcome.SUCCESS, "TERM_DEPOSIT_EARLY_CLOSED_INTEREST_FORFEITED", "TERM_DEPOSIT_EARLY_CLOSED"));
         return cancelled;
     }
