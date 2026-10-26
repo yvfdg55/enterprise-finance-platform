@@ -455,6 +455,43 @@ class CustomerAccountIntegrationTests {
                 .andExpect(jsonPath("$.code").value("CUSTOMER_ACCOUNT_STATEMENT_PERIOD_INVALID"));
     }
 
+    @Test
+    void accountTransactionsEndpointFiltersPostedCreditsAndRejectsUnknownFilterValues() throws Exception {
+        UUID ownerId = actor(OWNER_AUTHORITIES);
+        UUID approverId = actor(APPROVER_AUTHORITIES);
+        UUID profileId = createIndividualProfile(ownerId);
+        UUID openRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_OPEN", profileId, "ACCOUNT_OPEN");
+        setActor(approverId);
+        workflows.approve(openRequestId, "OPEN_APPROVED");
+        setActor(ownerId);
+        var account = accounts.open(profileId, defaultProductId, CURRENCY, openRequestId, "ACCOUNT_OPEN");
+        UUID activationRequestId = createWorkflow(ownerId, "CUSTOMER_ACCOUNT_ACTIVATE",
+                account.accountId(), "ACCOUNT_ACTIVATE");
+        setActor(approverId);
+        workflows.approve(activationRequestId, "ACTIVATE_APPROVED");
+        insertVerifiedKycCase(profileId, ownerId);
+        setActor(approverId);
+        accounts.activate(account.accountId(), activationRequestId, "KYC_VERIFIED");
+        setActor(platformActorId);
+        var posted = postFunding(account.accountId(), "statement-filter-posted-" + UUID.randomUUID());
+        journals.reversePostedEntry(posted.entryId(), "STATEMENT_FILTER_REVERSAL",
+                "statement-filter-reversal-" + UUID.randomUUID());
+
+        mockMvc.perform(get("/api/accounts/{id}/transactions", account.accountId())
+                        .param("status", "POSTED").param("side", "CREDIT")
+                        .with(authentication(authenticationFor(ownerId))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.entries[0].status").doesNotExist())
+                .andExpect(jsonPath("$.entries[0].side").value("CREDIT"));
+
+        mockMvc.perform(get("/api/accounts/{id}/transactions", account.accountId())
+                        .param("status", "SETTLED")
+                        .with(authentication(authenticationFor(ownerId))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CUSTOMER_ACCOUNT_REQUEST_INVALID"));
+    }
+
     private UUID createIndividualProfile(UUID ownerId) {
         IdentityUser owner = users.findById(ownerId).orElseThrow();
         return profiles.saveAndFlush(CustomerProfile.individual(owner, "Synthetic", "Account Holder")).getId();
