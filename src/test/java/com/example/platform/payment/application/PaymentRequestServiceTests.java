@@ -16,6 +16,7 @@ import com.example.platform.identity.authentication.IdentityPrincipal;
 import com.example.platform.payment.domain.PaymentRequestException;
 import com.example.platform.payment.domain.PaymentRequestRecord;
 import com.example.platform.payment.persistence.PaymentRequestRepository;
+import com.example.platform.payment.persistence.PaymentProviderOutboxRepository;
 import com.example.platform.payment.provider.PaymentProvider;
 import com.example.platform.privacy.authorization.PrivacyAuthorizationPolicy;
 import org.junit.jupiter.api.AfterEach;
@@ -30,6 +31,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 @ExtendWith(MockitoExtension.class)
 class PaymentRequestServiceTests {
     @Mock PaymentRequestRepository payments;
+    @Mock PaymentProviderOutboxRepository outbox;
     @Mock PaymentProvider provider;
     @Mock PrivacyAuthorizationPolicy privacy;
     @Mock AuditEventService audit;
@@ -58,7 +60,8 @@ class PaymentRequestServiceTests {
             return 1;
         });
 
-        PaymentRequestService service = new PaymentRequestService(payments, provider, privacy, audit);
+        when(outbox.enqueue(any(), eq("DISABLED"), eq("PAYMENT_REQUEST_CREATED"), any(), any())).thenReturn(1);
+        PaymentRequestService service = new PaymentRequestService(payments, outbox, provider, privacy, audit);
         PaymentRequestRecord first = service.create(command);
         PaymentRequestRecord second = service.create(command);
 
@@ -79,7 +82,7 @@ class PaymentRequestServiceTests {
         when(payments.findByIdempotencyHash(any())).thenReturn(Optional.of(existing));
 
         assertThrows(PaymentRequestException.class,
-                () -> new PaymentRequestService(payments, provider, privacy, audit).create(first));
+                () -> new PaymentRequestService(payments, outbox, provider, privacy, audit).create(first));
     }
 
     private PaymentRequestCommand command(String fingerprint) {

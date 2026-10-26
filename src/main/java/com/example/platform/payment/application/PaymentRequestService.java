@@ -17,6 +17,7 @@ import com.example.platform.payment.domain.PaymentRequestException;
 import com.example.platform.payment.domain.PaymentRequestRecord;
 import com.example.platform.payment.domain.PaymentRequestStatus;
 import com.example.platform.payment.persistence.PaymentRequestRepository;
+import com.example.platform.payment.persistence.PaymentProviderOutboxRepository;
 import com.example.platform.payment.provider.PaymentProvider;
 import com.example.platform.privacy.authorization.PrivacyAuthorizationPolicy;
 import org.springframework.http.HttpStatus;
@@ -31,13 +32,16 @@ public class PaymentRequestService {
     private static final Pattern CODE = Pattern.compile("[A-Z][A-Z0-9_.-]{0,63}");
     private static final Pattern KEY = Pattern.compile("[A-Za-z0-9._:-]{8,128}");
     private final PaymentRequestRepository payments;
+    private final PaymentProviderOutboxRepository outbox;
     private final PaymentProvider provider;
     private final PrivacyAuthorizationPolicy privacy;
     private final AuditEventService audit;
 
-    public PaymentRequestService(PaymentRequestRepository payments, PaymentProvider provider,
+    public PaymentRequestService(PaymentRequestRepository payments, PaymentProviderOutboxRepository outbox,
+            PaymentProvider provider,
             PrivacyAuthorizationPolicy privacy, AuditEventService audit) {
         this.payments = payments;
+        this.outbox = outbox;
         this.provider = provider;
         this.privacy = privacy;
         this.audit = audit;
@@ -65,6 +69,10 @@ public class PaymentRequestService {
         if (payments.insert(proposed) != 1) {
             return payments.findByIdempotencyHash(idempotencyHash).orElseThrow(() ->
                     error(HttpStatus.CONFLICT, "PAYMENT_IDEMPOTENCY_CONFLICT", "error.payment.idempotency_conflict"));
+        }
+        if (outbox.enqueue(proposed.paymentId(), proposed.providerCode(), "PAYMENT_REQUEST_CREATED",
+                proposed.idempotencyKeyHash(), proposed.requestHash()) != 1) {
+            throw error(HttpStatus.CONFLICT, "PAYMENT_OUTBOX_CONFLICT", "error.payment.outbox_conflict");
         }
         audit.record(AuditEventDraft.user(actor.getUserId(), "PAYMENT.REQUEST_CREATED", "PAYMENTS",
                 proposed.paymentId(), "PAYMENT_REQUEST", command.customerAccountId(), null, null,
