@@ -107,8 +107,14 @@ public class InternalTransferService {
         }
         try {
             return requiresNew.execute(status -> executeInTransaction(created.transferId(), actor));
-        } catch (RuntimeException failure) {
+        } catch (InternalTransferException knownBusinessFailure) {
             return requiresNew.execute(status -> recordFailure(created.transferId(), actor.getUserId()));
+        } catch (RuntimeException ambiguousExecution) {
+            // A database/commit failure may leave the outcome unknown. Do not mark the
+            // transfer failed and never retry the financial work automatically. The
+            // idempotency key will return the persisted state on the next read/replay.
+            return requiresNew.execute(status -> transfers.findById(created.transferId(), false).orElseThrow(() ->
+                    notFound("TRANSFER_NOT_FOUND", "error.transfer.not_found")));
         }
     }
 
