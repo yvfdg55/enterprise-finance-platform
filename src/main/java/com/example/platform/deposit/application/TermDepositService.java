@@ -24,6 +24,11 @@ import com.example.platform.identity.authentication.IdentityPrincipal;
 import com.example.platform.interest.domain.InterestRateVersionRecord;
 import com.example.platform.interest.persistence.InterestRateRepository;
 import com.example.platform.deposit.persistence.TermDepositRepository;
+import com.example.platform.balance.application.CustomerAccountBalanceService;
+import com.example.platform.ledger.application.JournalDraft;
+import com.example.platform.ledger.application.JournalLineDraft;
+import com.example.platform.ledger.application.LedgerJournalService;
+import com.example.platform.ledger.domain.LedgerLineSide;
 import com.example.platform.privacy.authorization.PrivacyAuthorizationPolicy;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
@@ -40,14 +45,22 @@ public class TermDepositService {
     private final CustomerAccountRepository accounts;
     private final PrivacyAuthorizationPolicy privacy;
     private final AuditEventService audit;
+    private final LedgerJournalService ledger;
+    private final CustomerAccountBalanceService balances;
+    private final TermDepositLiabilityAccountService liabilityAccounts;
 
     public TermDepositService(TermDepositRepository deposits, InterestRateRepository rates,
-            CustomerAccountRepository accounts, PrivacyAuthorizationPolicy privacy, AuditEventService audit) {
+            CustomerAccountRepository accounts, PrivacyAuthorizationPolicy privacy, AuditEventService audit,
+            LedgerJournalService ledger, CustomerAccountBalanceService balances,
+            TermDepositLiabilityAccountService liabilityAccounts) {
         this.deposits = deposits;
         this.rates = rates;
         this.accounts = accounts;
         this.privacy = privacy;
         this.audit = audit;
+        this.ledger = ledger;
+        this.balances = balances;
+        this.liabilityAccounts = liabilityAccounts;
     }
 
     @Transactional
@@ -112,6 +125,46 @@ public class TermDepositService {
             throw new AccessDeniedException("The term deposit is not visible to this identity");
         }
         return deposit;
+    }
+
+    @Transactional
+    public TermDepositRecord fund(UUID depositId, String idempotencyKey) {
+        IdentityPrincipal actor = requireActor("deposits:create:own", "deposits:create:any");
+        requirePrivacy();
+        if (depositId == null || idempotencyKey == null || !KEY.matcher(idempotencyKey).matches()) {
+            throw error(HttpStatus.BAD_REQUEST, "TERM_DEPOSIT_FUNDING_INVALID", "error.deposit.funding_invalid");
+        }
+        TermDepositRecord deposit = deposits.findById(depositId, true).orElseThrow(() ->
+                error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_NOT_FOUND", "error.deposit.not_found"));
+        if (deposit.status() == TermDepositStatus.ACTIVE) {
+            return deposit;
+        }
+        if (deposit.status() != TermDepositStatus.DRAFT) {
+            throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_STATE_INVALID", "error.deposit.state_invalid");
+        }
+        if (!deposit.ownerIdentityUserId().equals(actor.getUserId()) && !has("deposits:create:any")) {
+            throw new AccessDeniedException("The term deposit is not owned by this identity");
+        }
+        CustomerAccountRecord account = accounts.findAccount(deposit.customerAccountId(), true).orElseThrow(() ->
+                error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_ACCOUNT_NOT_FOUND", "error.deposit.account_not_found"));
+        UUID liabilityAccountId = liabilityAccounts.getOrCreate(deposit.currencyCode(), actor.getUserId());
+        String ledgerKey = "TERM_DEPOSIT_FUNDING|" + deposit.depositId() + "|" + idempotencyKey;
+        ledger.createAndPostInternal(new JournalDraft(deposit.currencyCode(), "CUSTOMER_ACCOUNT", account.accountId(),
+                "TERM_DEPOSIT_FUNDING", java.util.List.of(
+                        new JournalLineDraft(account.ledgerControlAccountId(), LedgerLineSide.DEBIT,
+                                deposit.principalAmount(), "TERM_DEPOSIT_FUNDING"),
+                        new JournalLineDraft(liabilityAccountId, LedgerLineSide.CREDIT,
+                                deposit.principalAmount(), "TERM_DEPOSIT_FUNDING"))), ledgerKey, actor.getUserId(), true);
+        balances.assertAvailableAfterPosting(account.accountId());
+        if (deposits.markFunded(deposit.depositId()) != 1) {
+            throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_STATE_CONCURRENT", "error.deposit.state_concurrent");
+        }
+        TermDepositRecord funded = deposits.findById(deposit.depositId(), false).orElseThrow(() ->
+                error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_NOT_FOUND", "error.deposit.not_found"));
+        audit.record(AuditEventDraft.user(actor.getUserId(), "TERM_DEPOSIT.FUNDED", "TERM_DEPOSIT",
+                funded.depositId(), "TERM_DEPOSIT", funded.customerAccountId(), null, "DRAFT", "ACTIVE",
+                AuditOutcome.SUCCESS, "TERM_DEPOSIT_FUNDED", "TERM_DEPOSIT_FUNDED"));
+        return funded;
     }
 
     public BigDecimal projectedInterest(TermDepositRecord deposit) {

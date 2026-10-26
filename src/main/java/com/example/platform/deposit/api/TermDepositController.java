@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -32,6 +33,13 @@ public class TermDepositController {
     @GetMapping("/{depositId}")
     public TermDepositResponse get(@PathVariable UUID depositId) {
         var deposit = deposits.get(depositId);
+        return TermDepositResponse.from(deposit, deposits.projectedInterest(deposit));
+    }
+
+    @PostMapping("/{depositId}/fund")
+    public TermDepositResponse fund(@PathVariable UUID depositId,
+            @RequestParam String idempotencyKey) {
+        var deposit = deposits.fund(depositId, idempotencyKey);
         return TermDepositResponse.from(deposit, deposits.projectedInterest(deposit));
     }
 }

@@ -33,11 +33,23 @@ public class TermDepositRepository {
     }
 
     public Optional<TermDepositRecord> findById(UUID depositId) {
-        return jdbc.query("SELECT * FROM term_deposits WHERE deposit_id = ?", this::map, depositId).stream().findFirst();
+        return findById(depositId, false);
+    }
+
+    public Optional<TermDepositRecord> findById(UUID depositId, boolean lock) {
+        return jdbc.query("SELECT * FROM term_deposits WHERE deposit_id = ?" + (lock ? " FOR UPDATE" : ""),
+                this::map, depositId).stream().findFirst();
     }
 
     public Optional<TermDepositRecord> findByIdempotencyHash(String hash) {
         return jdbc.query("SELECT * FROM term_deposits WHERE idempotency_key_hash = ?", this::map, hash).stream().findFirst();
+    }
+
+    public int markFunded(UUID depositId) {
+        return jdbc.update("""
+                UPDATE term_deposits SET status = 'ACTIVE', funding_state = 'FUNDED', updated_at = CURRENT_TIMESTAMP
+                WHERE deposit_id = ? AND status = 'DRAFT' AND funding_state = 'UNFUNDED'
+                """, depositId);
     }
 
     private TermDepositRecord map(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
