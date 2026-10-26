@@ -6,7 +6,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doCallRealMethod;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -50,6 +49,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -57,6 +57,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 @SpringBootTest
 @ActiveProfiles("test")
+@Import(CommitAcknowledgementFaultConfiguration.class)
 class InternalTransferIntegrationTests {
     private static final String CURRENCY = "EGP";
     private static final String CONTROL_CODE = "TEST_TRANSFER_CUSTOMER_CONTROL";
@@ -91,6 +92,7 @@ class InternalTransferIntegrationTests {
     @SpyBean private LedgerJournalService journalSpy;
     @Autowired private com.example.platform.balance.application.CustomerAccountBalanceService balances;
     @Autowired private InternalTransferService transfers;
+    @Autowired private CommitAcknowledgementFaultTransactionManager commitFaultManager;
 
     private UUID platformId;
     private UUID ownerId;
@@ -276,29 +278,60 @@ class InternalTransferIntegrationTests {
 
         InternalTransferCommand command = new InternalTransferCommand(sourceAccountId, destinationAccountId,
                 new BigDecimal("5.00"), CURRENCY, "transfer-rollback-" + UUID.randomUUID());
-        try {
-            InternalTransferRecord result = transfers.create(command);
-            assertEquals(InternalTransferStatus.INITIATED, result.status());
-            assertEquals(1, jdbc.queryForObject("""
+        InternalTransferRecord result = transfers.create(command);
+        assertEquals(InternalTransferStatus.INITIATED, result.status());
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM internal_transfers
+                WHERE source_account_id = ? AND destination_account_id = ? AND status = 'INITIATED'
+                """, Integer.class, sourceAccountId, destinationAccountId));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_balance_reservations
+                WHERE source_type = 'INTERNAL_TRANSFER' AND source_id = ?
+                """, Integer.class, result.transferId()));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries
+                WHERE reason_code = 'INTERNAL_TRANSFER' AND source_id IN (?, ?)
+                """, Integer.class, sourceAccountId, destinationAccountId));
+        assertEquals(0, balances.readBalance(sourceAccountId).availableBalance()
+                .compareTo(new BigDecimal("25.00")));
+        assertEquals(0, balances.readBalance(destinationAccountId).availableBalance()
+                .compareTo(BigDecimal.ZERO));
+    }
+
+    @Test
+    void lostCommitAcknowledgementReturnsCommittedTransferAndReplayDoesNotDuplicateIt() {
+        setActor(platformId);
+        InternalTransferCommand command = new InternalTransferCommand(sourceAccountId, destinationAccountId,
+                new BigDecimal("5.00"), CURRENCY, "transfer-commit-ack-" + UUID.randomUUID());
+        commitFaultManager.arm(() -> {
+            Integer committed = jdbc.queryForObject("""
                     SELECT COUNT(*) FROM internal_transfers
-                    WHERE source_account_id = ? AND destination_account_id = ? AND status = 'INITIATED'
-                    """, Integer.class, sourceAccountId, destinationAccountId));
-            assertEquals(0, jdbc.queryForObject("""
-                    SELECT COUNT(*) FROM customer_account_balance_reservations
-                    WHERE source_type = 'INTERNAL_TRANSFER' AND source_id = ?
-                    """, Integer.class, result.transferId()));
-            assertEquals(0, jdbc.queryForObject("""
-                    SELECT COUNT(*) FROM ledger_journal_entries
-                    WHERE reason_code = 'INTERNAL_TRANSFER' AND source_id IN (?, ?)
-                    """, Integer.class, sourceAccountId, destinationAccountId));
-            assertEquals(0, balances.readBalance(sourceAccountId).availableBalance()
-                    .compareTo(new BigDecimal("25.00")));
-            assertEquals(0, balances.readBalance(destinationAccountId).availableBalance()
-                    .compareTo(BigDecimal.ZERO));
-        } finally {
-            doCallRealMethod().when(journalSpy)
-                    .createAndPostInternal(any(JournalDraft.class), anyString(), any(UUID.class), eq(false));
-        }
+                    WHERE source_account_id = ? AND destination_account_id = ?
+                      AND amount = 5.00 AND status = 'COMPLETED'
+                    """, Integer.class, sourceAccountId, destinationAccountId);
+            return committed != null && committed == 1;
+        });
+
+        InternalTransferRecord first = transfers.create(command);
+        assertEquals(InternalTransferStatus.COMPLETED, first.status());
+
+        InternalTransferRecord replay = transfers.create(command);
+        assertEquals(InternalTransferStatus.COMPLETED, replay.status());
+        assertEquals(first.transferId(), replay.transferId());
+        assertEquals(first.debitLedgerEntryId(), replay.debitLedgerEntryId());
+        assertEquals(first.creditLedgerEntryId(), replay.creditLedgerEntryId());
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM internal_transfers
+                WHERE source_account_id = ? AND destination_account_id = ? AND status = 'COMPLETED'
+                """, Integer.class, sourceAccountId, destinationAccountId));
+        assertEquals(2, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries
+                WHERE reason_code = 'INTERNAL_TRANSFER' AND source_id IN (?, ?)
+                """, Integer.class, sourceAccountId, destinationAccountId));
+        assertEquals(0, balances.readBalance(sourceAccountId).availableBalance()
+                .compareTo(new BigDecimal("20.00")));
+        assertEquals(0, balances.readBalance(destinationAccountId).availableBalance()
+                .compareTo(new BigDecimal("5.00")));
     }
 
     @Test
