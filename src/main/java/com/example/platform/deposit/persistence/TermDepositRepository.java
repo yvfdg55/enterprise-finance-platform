@@ -4,6 +4,7 @@ import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 
 import com.example.platform.deposit.domain.TermDepositRecord;
@@ -64,6 +65,15 @@ public class TermDepositRepository {
                 UPDATE term_deposits SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP
                 WHERE deposit_id = ? AND status = 'ACTIVE' AND funding_state = 'FUNDED'
                 """, depositId);
+    }
+
+    public List<TermDepositRecord> lockDueActive(int limit) {
+        return jdbc.query("""
+                SELECT * FROM term_deposits
+                WHERE status = 'ACTIVE' AND funding_state = 'FUNDED' AND maturity_date <= CURRENT_DATE
+                ORDER BY maturity_date, deposit_id
+                LIMIT ? FOR UPDATE SKIP LOCKED
+                """, this::map, limit);
     }
 
     private TermDepositRecord map(java.sql.ResultSet rs, int row) throws java.sql.SQLException {

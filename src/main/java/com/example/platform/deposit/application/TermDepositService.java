@@ -199,29 +199,47 @@ public class TermDepositService {
         if (LocalDate.now(ZoneOffset.UTC).isBefore(deposit.maturityDate())) {
             throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_NOT_MATURE", "error.deposit.not_mature");
         }
+        return settleMatured(deposit, actor.getUserId(), idempotencyKey);
+    }
+
+    @Transactional
+    public int settleDueDeposits(UUID schedulerActorId, int batchSize) {
+        if (schedulerActorId == null || batchSize < 1 || batchSize > 100) {
+            throw new IllegalArgumentException("A valid scheduler actor and batch size are required");
+        }
+        int settled = 0;
+        for (TermDepositRecord deposit : deposits.lockDueActive(batchSize)) {
+            settleMatured(deposit, schedulerActorId,
+                    "SCHEDULED|" + deposit.depositId() + "|" + deposit.maturityDate());
+            settled++;
+        }
+        return settled;
+    }
+
+    private TermDepositRecord settleMatured(TermDepositRecord deposit, UUID actorId, String idempotencyKey) {
         CustomerAccountRecord account = accounts.findAccount(deposit.customerAccountId(), true).orElseThrow(() ->
                 error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_ACCOUNT_NOT_FOUND", "error.deposit.account_not_found"));
         BigDecimal interest = projectedInterest(deposit);
         BigDecimal settlementAmount = deposit.principalAmount().add(interest);
-        UUID liabilityAccountId = liabilityAccounts.getOrCreate(deposit.currencyCode(), actor.getUserId());
+        UUID liabilityAccountId = liabilityAccounts.getOrCreate(deposit.currencyCode(), actorId);
         List<JournalLineDraft> lines = new ArrayList<>();
         lines.add(new JournalLineDraft(liabilityAccountId, LedgerLineSide.DEBIT, deposit.principalAmount(), "TERM_DEPOSIT_MATURITY"));
         if (interest.signum() > 0) {
-            UUID expenseAccountId = interestExpenseAccounts.getOrCreate(deposit.currencyCode(), actor.getUserId());
+            UUID expenseAccountId = interestExpenseAccounts.getOrCreate(deposit.currencyCode(), actorId);
             lines.add(new JournalLineDraft(expenseAccountId, LedgerLineSide.DEBIT, interest, "TERM_DEPOSIT_INTEREST"));
         }
         lines.add(new JournalLineDraft(account.ledgerControlAccountId(), LedgerLineSide.CREDIT,
                 settlementAmount, "TERM_DEPOSIT_MATURITY"));
         ledger.createAndPostInternal(new JournalDraft(deposit.currencyCode(), "CUSTOMER_ACCOUNT", account.accountId(),
                 "TERM_DEPOSIT_MATURITY", lines), "TERM_DEPOSIT_MATURITY|" + deposit.depositId() + "|" + idempotencyKey,
-                actor.getUserId(), true);
+                actorId, true);
         balances.assertAvailableAfterPosting(account.accountId());
         if (deposits.markMatured(deposit.depositId()) != 1) {
             throw error(HttpStatus.CONFLICT, "TERM_DEPOSIT_STATE_CONCURRENT", "error.deposit.state_concurrent");
         }
         TermDepositRecord matured = deposits.findById(deposit.depositId(), false).orElseThrow(() ->
                 error(HttpStatus.NOT_FOUND, "TERM_DEPOSIT_NOT_FOUND", "error.deposit.not_found"));
-        audit.record(AuditEventDraft.user(actor.getUserId(), "TERM_DEPOSIT.MATURED", "TERM_DEPOSIT",
+        audit.record(AuditEventDraft.user(actorId, "TERM_DEPOSIT.MATURED", "TERM_DEPOSIT",
                 matured.depositId(), "TERM_DEPOSIT", matured.customerAccountId(), null, "ACTIVE", "MATURED",
                 AuditOutcome.SUCCESS, "TERM_DEPOSIT_MATURED", "TERM_DEPOSIT_MATURED"));
         return matured;
