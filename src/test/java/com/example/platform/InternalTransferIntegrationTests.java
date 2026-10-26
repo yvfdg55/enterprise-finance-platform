@@ -23,6 +23,8 @@ import com.example.platform.accounts.application.CustomerAccountService;
 import com.example.platform.customer.domain.CustomerProfile;
 import com.example.platform.customer.domain.CustomerType;
 import com.example.platform.customer.persistence.CustomerProfileRepository;
+import com.example.platform.deposit.domain.TermDepositRecord;
+import com.example.platform.deposit.persistence.TermDepositRepository;
 import com.example.platform.identity.authentication.IdentityPrincipal;
 import com.example.platform.identity.authentication.IdentityUserDetailsService;
 import com.example.platform.identity.domain.IdentityUser;
@@ -51,6 +53,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
@@ -93,6 +96,7 @@ class InternalTransferIntegrationTests {
     @Autowired private com.example.platform.balance.application.CustomerAccountBalanceService balances;
     @Autowired private InternalTransferService transfers;
     @Autowired private CommitAcknowledgementFaultTransactionManager commitFaultManager;
+    @Autowired private TermDepositRepository termDeposits;
 
     private UUID platformId;
     private UUID ownerId;
@@ -335,6 +339,46 @@ class InternalTransferIntegrationTests {
     }
 
     @Test
+    void concurrentMaturityWorkersSkipRowsLockedByAnotherWorker() throws Exception {
+        List<UUID> dueDepositIds = insertDueDepositFixtures(3);
+        CountDownLatch firstWorkerLocked = new CountDownLatch(1);
+        CountDownLatch releaseFirstWorker = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            Future<List<UUID>> firstWorker = executor.submit(() -> new TransactionTemplate(commitFaultManager).execute(status -> {
+                List<UUID> claimed = termDeposits.lockDueActive(1).stream()
+                        .map(TermDepositRecord::depositId).toList();
+                firstWorkerLocked.countDown();
+                try {
+                    if (!releaseFirstWorker.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to release first maturity worker");
+                    }
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Maturity worker interrupted", exception);
+                }
+                return claimed;
+            }));
+
+            assertTrue(firstWorkerLocked.await(10, TimeUnit.SECONDS));
+            Future<List<UUID>> secondWorker = executor.submit(() -> new TransactionTemplate(commitFaultManager)
+                    .execute(status -> termDeposits.lockDueActive(1).stream()
+                            .map(TermDepositRecord::depositId).toList()));
+            List<UUID> secondClaim = secondWorker.get(10, TimeUnit.SECONDS);
+            releaseFirstWorker.countDown();
+            List<UUID> firstClaim = firstWorker.get(10, TimeUnit.SECONDS);
+
+            assertEquals(1, firstClaim.size());
+            assertEquals(1, secondClaim.size());
+            assertTrue(!firstClaim.getFirst().equals(secondClaim.getFirst()),
+                    "A second worker must skip the due row locked by the first worker");
+            assertTrue(dueDepositIds.containsAll(firstClaim));
+            assertTrue(dueDepositIds.containsAll(secondClaim));
+        } finally {
+            releaseFirstWorker.countDown();
+        }
+    }
+
+    @Test
     void replayingSameIdempotencyKeyReturnsCompletedTransferWithoutDuplicateLedgerWork() {
         setActor(platformId);
         InternalTransferCommand command = new InternalTransferCommand(sourceAccountId, destinationAccountId,
@@ -415,6 +459,45 @@ class InternalTransferIntegrationTests {
                         new JournalLineDraft(offsetAccountId, LedgerLineSide.DEBIT, amount, "TRANSFER_TEST_FUNDING"),
                         new JournalLineDraft(controlAccountId, LedgerLineSide.CREDIT, amount, "TRANSFER_TEST_FUNDING"))),
                 idempotencyKey);
+    }
+
+    private List<UUID> insertDueDepositFixtures(int count) {
+        UUID depositProductId = UUID.randomUUID();
+        UUID rateVersionId = UUID.randomUUID();
+        String productCode = "TEST_TERM_" + UUID.randomUUID().toString().replace("-", "")
+                .substring(0, 12).toUpperCase();
+        jdbc.update("""
+                INSERT INTO account_products(product_id, product_code, product_type, name_en, name_ar, status,
+                    created_by_user_id, created_at, updated_at)
+                VALUES (?, ?, 'TERM_DEPOSIT', 'Maturity test product', 'منتج اختبار الاستحقاق', 'DRAFT', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, depositProductId, productCode, platformId);
+        jdbc.update("INSERT INTO account_product_currencies(product_id, currency_code) VALUES (?, ?)",
+                depositProductId, CURRENCY);
+        jdbc.update("""
+                INSERT INTO account_product_interest_rate_versions(rate_version_id, product_id, currency_code,
+                    version_no, rate_type, annual_rate, day_count_basis, accrual_frequency, effective_from,
+                    effective_to, created_by_user_id)
+                VALUES (?, ?, ?, 1, 'FIXED', 0.05, 'ACTUAL_365', 'DAILY', CURRENT_DATE - 365, NULL, ?)
+                """, rateVersionId, depositProductId, CURRENCY, platformId);
+
+        List<UUID> depositIds = new ArrayList<>();
+        for (int index = 0; index < count; index++) {
+            UUID depositId = UUID.randomUUID();
+            jdbc.update("""
+                    INSERT INTO term_deposits(deposit_id, customer_account_id, owner_identity_user_id, rate_version_id,
+                        principal_amount, annual_rate, day_count_basis, currency_code, term_days, start_date,
+                        maturity_date, status, funding_state, idempotency_key_hash, request_hash, created_by_user_id)
+                    VALUES (?, ?, ?, ?, 100.00, 0.05, 'ACTUAL_365', ?, 30, CURRENT_DATE - 31,
+                        CURRENT_DATE - 1, 'ACTIVE', 'FUNDED', ?, ?, ?)
+                    """, depositId, sourceAccountId, ownerId, rateVersionId, CURRENCY,
+                    hashFixture(), hashFixture(), platformId);
+            depositIds.add(depositId);
+        }
+        return depositIds;
+    }
+
+    private String hashFixture() {
+        return UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
     }
 
     private UUID createActiveProduct(UUID actorId, String code) {

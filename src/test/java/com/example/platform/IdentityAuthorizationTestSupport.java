@@ -89,6 +89,8 @@ final class IdentityAuthorizationTestSupport {
                                      OR t.decision_by_user_id = u.id OR t.cancelled_by_user_id = u.id)
                   AND NOT EXISTS (SELECT 1 FROM workflow_request_steps t WHERE t.approver_user_id = u.id)
                   AND NOT EXISTS (SELECT 1 FROM customer_accounts t WHERE t.created_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM term_deposits t
+                                  WHERE t.owner_identity_user_id = u.id OR t.created_by_user_id = u.id)
                   AND NOT EXISTS (SELECT 1 FROM customer_account_workflow_actions t WHERE t.applied_by_user_id = u.id)
                   AND NOT EXISTS (SELECT 1 FROM customer_account_ledger_mappings t WHERE t.configured_by_user_id = u.id)
                   AND NOT EXISTS (SELECT 1 FROM ledger_currency_policies t WHERE t.configured_by_user_id = u.id)
