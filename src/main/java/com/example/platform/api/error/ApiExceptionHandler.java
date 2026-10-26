@@ -23,6 +23,7 @@ import com.example.platform.privacy.application.PrivacyRedactor;
 import com.example.platform.privacy.domain.PrivacyException;
 import com.example.platform.transactionengine.domain.FinancialOperationException;
 import com.example.platform.transfer.domain.InternalTransferException;
+import com.example.platform.payment.domain.PaymentRequestException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSource;
@@ -117,6 +118,11 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(InternalTransferException.class)
     ResponseEntity<ApiErrorResponse> handleInternalTransferError(InternalTransferException exception) {
+        return error(exception.status(), exception.code(), exception.messageKey());
+    }
+
+    @ExceptionHandler(PaymentRequestException.class)
+    ResponseEntity<ApiErrorResponse> handlePaymentRequestError(PaymentRequestException exception) {
         return error(exception.status(), exception.code(), exception.messageKey());
     }
 
