@@ -194,6 +194,72 @@ class InternalTransferIntegrationTests {
     }
 
     @Test
+    void concurrentTransfersInOppositeDirectionsCompleteWithoutDeadlocksOrBalanceDrift() throws Exception {
+        setActor(platformId);
+        postFunding(destinationAccountId, new BigDecimal("25.00"), "transfer-reverse-funding-" + UUID.randomUUID());
+
+        CountDownLatch ready = new CountDownLatch(10);
+        CountDownLatch start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(10)) {
+            List<Future<InternalTransferRecord>> futures = new ArrayList<>();
+            for (int i = 0; i < 10; i++) {
+                boolean forward = i % 2 == 0;
+                UUID source = forward ? sourceAccountId : destinationAccountId;
+                UUID destination = forward ? destinationAccountId : sourceAccountId;
+                String key = "transfer-opposing-race-" + UUID.randomUUID();
+                futures.add(executor.submit(() -> createConcurrently(new InternalTransferCommand(
+                        source, destination, new BigDecimal("1.00"), CURRENCY, key), ready, start)));
+            }
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            for (Future<InternalTransferRecord> future : futures) {
+                assertEquals(InternalTransferStatus.COMPLETED, future.get(60, TimeUnit.SECONDS).status());
+            }
+        } finally {
+            start.countDown();
+        }
+
+        setActor(platformId);
+        assertEquals(0, balances.readBalance(sourceAccountId).availableBalance()
+                .compareTo(new BigDecimal("25.00")));
+        assertEquals(0, balances.readBalance(destinationAccountId).availableBalance()
+                .compareTo(new BigDecimal("25.00")));
+        assertEquals(10, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM internal_transfers
+                WHERE status = 'COMPLETED' AND amount = 1.00
+                  AND ((source_account_id = ? AND destination_account_id = ?)
+                    OR (source_account_id = ? AND destination_account_id = ?))
+                """, Integer.class, sourceAccountId, destinationAccountId, destinationAccountId, sourceAccountId));
+        assertEquals(20, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_ledger_movements m
+                JOIN ledger_journal_entries e ON e.entry_id = m.ledger_entry_id
+                WHERE m.account_id IN (?, ?) AND e.reason_code = 'INTERNAL_TRANSFER'
+                """, Integer.class, sourceAccountId, destinationAccountId));
+    }
+
+    @Test
+    void insufficientFundsFailAtomicallyWithoutLeavingPartialLedgerWork() {
+        setActor(platformId);
+        InternalTransferRecord failed = transfers.create(new InternalTransferCommand(
+                sourceAccountId, destinationAccountId, new BigDecimal("30.00"), CURRENCY,
+                "transfer-insufficient-" + UUID.randomUUID()));
+
+        assertEquals(InternalTransferStatus.FAILED, failed.status());
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_balance_reservations
+                WHERE source_type = 'INTERNAL_TRANSFER' AND source_id = ?
+                """, Integer.class, failed.transferId()));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries
+                WHERE reason_code = 'INTERNAL_TRANSFER' AND source_id = ?
+                """, Integer.class, sourceAccountId));
+        assertEquals(0, balances.readBalance(sourceAccountId).availableBalance()
+                .compareTo(new BigDecimal("25.00")));
+        assertEquals(0, balances.readBalance(destinationAccountId).availableBalance()
+                .compareTo(BigDecimal.ZERO));
+    }
+
+    @Test
     void replayingSameIdempotencyKeyReturnsCompletedTransferWithoutDuplicateLedgerWork() {
         setActor(platformId);
         InternalTransferCommand command = new InternalTransferCommand(sourceAccountId, destinationAccountId,
