@@ -479,6 +479,7 @@ class InternalTransferIntegrationTests {
                     effective_to, created_by_user_id)
                 VALUES (?, ?, ?, 1, 'FIXED', 0.05, 'ACTUAL_365', 'DAILY', CURRENT_DATE - 365, NULL, ?)
                 """, rateVersionId, depositProductId, CURRENCY, platformId);
+        jdbc.update("UPDATE account_products SET status = 'ACTIVE' WHERE product_id = ?", depositProductId);
 
         List<UUID> depositIds = new ArrayList<>();
         for (int index = 0; index < count; index++) {
