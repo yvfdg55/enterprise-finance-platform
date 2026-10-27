@@ -299,7 +299,12 @@ class AccountProductIntegrationTests {
     }
 
     private UUID findProductId() {
-        return jdbc.queryForObject("SELECT product_id FROM account_products WHERE product_code LIKE ?",
+        return jdbc.queryForObject("""
+                SELECT product_id FROM account_products
+                WHERE product_code LIKE ?
+                ORDER BY created_at DESC, product_id DESC
+                LIMIT 1
+                """,
                 UUID.class, PRODUCT_PREFIX + "%");
     }
 
