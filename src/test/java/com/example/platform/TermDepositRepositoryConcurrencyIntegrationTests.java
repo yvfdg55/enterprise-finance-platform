@@ -113,7 +113,7 @@ class TermDepositRepositoryConcurrencyIntegrationTests {
                 + "idempotency_key_hash, request_hash, created_by_user_id) "
                 + "VALUES (?, ?, ?, ?, 1000.00, 0.05, 'ACTUAL_365', 'USD', 30, CURRENT_DATE - 31, CURRENT_DATE - 1, "
                 + "'ACTIVE', 'FUNDED', ?, ?, ?)",
-                depositId, customerAccountId, userId, rateVersionId, hex(depositId, "key"), hex(depositId, "request"), userId);
+                depositId, customerAccountId, userId, rateVersionId, hex(depositId, "a"), hex(depositId, "b"), userId);
         return null;
         });
     }
