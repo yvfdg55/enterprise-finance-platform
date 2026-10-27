@@ -174,8 +174,8 @@ public class CustomerAccountService {
             throw conflict("CUSTOMER_ACCOUNT_BRANCH_CHANGE_CONFLICT", "error.accounts.branch_change_conflict");
         }
         auditEvents.record(AuditEventDraft.user(actorId, "ACCOUNT.CURRENT_BRANCH_CHANGED", "ACCOUNTS",
-                accountId, "CUSTOMER_ACCOUNT", accountId, currentBranchId, current.currentBranchId().toString(),
-                currentBranchId.toString(), AuditOutcome.SUCCESS, reasonCode, "ACCOUNT_CURRENT_BRANCH_CHANGED"));
+                accountId, "CUSTOMER_ACCOUNT", accountId, currentBranchId, "BRANCH_ASSIGNED",
+                "BRANCH_CHANGED", AuditOutcome.SUCCESS, reasonCode, "ACCOUNT_CURRENT_BRANCH_CHANGED"));
         return requireAccount(accountId, false);
     }
 
