@@ -56,6 +56,7 @@ class TermDepositRepositoryConcurrencyIntegrationTests {
         rateVersionId = UUID.randomUUID();
         depositId = UUID.randomUUID();
 
+        transaction(() -> {
         jdbc.update("INSERT INTO identity_users(id, status) VALUES (?, ?)", userId, IdentityUserStatus.ACTIVE.name());
         jdbc.update("INSERT INTO ledger_currency_policies(currency_code, fraction_digits, rounding_mode, configured_by_user_id) "
                 + "VALUES ('USD', 2, 'HALF_UP', ?) ON CONFLICT (currency_code) DO NOTHING", userId);
@@ -87,10 +88,15 @@ class TermDepositRepositoryConcurrencyIntegrationTests {
                 + "VALUES (?, ?, ?, 'ACCOUNT_OPEN', 'CUSTOMER_PROFILE', ?, ?, ?, 'FIXTURE', 'APPROVED', 1, CURRENT_TIMESTAMP + INTERVAL '1 hour', ?, CURRENT_TIMESTAMP)",
                 workflowRequestId, workflowPolicyId, "TD_FIXTURE_" + compactId(workflowPolicyId), profileId, userId, userId, userId);
         jdbc.update("INSERT INTO customer_accounts(account_id, account_number, customer_profile_id, account_type, base_currency, "
-                + "ledger_control_account_id, product_id, status, open_workflow_request_id, last_workflow_request_id, created_by_user_id) "
-                + "VALUES (?, ?, ?, 'INDIVIDUAL', 'USD', ?, ?, 'PENDING_ACTIVATION', ?, ?, ?)",
+                + "ledger_control_account_id, status, open_workflow_request_id, last_workflow_request_id, created_by_user_id) "
+                + "VALUES (?, ?, ?, 'INDIVIDUAL', 'USD', ?, 'PENDING_ACTIVATION', ?, ?, ?)",
                 customerAccountId, "AC" + numericId(customerAccountId), profileId, ledgerAccountId,
-                productId, workflowRequestId, workflowRequestId, userId);
+                workflowRequestId, workflowRequestId, userId);
+        jdbc.update("INSERT INTO customer_account_product_snapshots(snapshot_id, account_id, product_id, product_code, product_type, "
+                + "name_en, name_ar, currency_code, customer_type, captured_by_user_id) VALUES (?, ?, ?, ?, 'CURRENT_ACCOUNT', "
+                + "'Fixture current account', 'حساب اختبار', 'USD', 'INDIVIDUAL', ?)",
+                UUID.randomUUID(), customerAccountId, productId, "TD_PROD_" + compactId(productId), userId);
+        jdbc.update("UPDATE customer_accounts SET product_id = ? WHERE account_id = ?", productId, customerAccountId);
         jdbc.update("INSERT INTO workflow_requests(request_id, policy_id, policy_code, request_type, resource_type, resource_id, "
                 + "owner_user_id, created_by_user_id, reason_code, status, current_step, expires_at, decision_by_user_id, decision_at) "
                 + "VALUES (?, ?, ?, 'ACCOUNT_ACTIVATE', 'CUSTOMER_ACCOUNT', ?, ?, ?, 'FIXTURE', 'APPROVED', 1, CURRENT_TIMESTAMP + INTERVAL '1 hour', ?, CURRENT_TIMESTAMP)",
@@ -109,6 +115,8 @@ class TermDepositRepositoryConcurrencyIntegrationTests {
                 + "VALUES (?, ?, ?, ?, 1000.00, 0.05, 'ACTUAL_365', 'USD', 30, CURRENT_DATE - 31, CURRENT_DATE - 1, "
                 + "'ACTIVE', 'FUNDED', ?, ?, ?)",
                 depositId, customerAccountId, userId, rateVersionId, hex(depositId, "key"), hex(depositId, "request"), userId);
+        return null;
+        });
     }
 
     @AfterEach
