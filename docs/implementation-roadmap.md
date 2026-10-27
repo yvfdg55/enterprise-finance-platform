@@ -109,7 +109,7 @@
 - [x] 5.9 إضافة مجدول استحقاقات داخلي اختياري، بدفعات محدودة و`FOR UPDATE SKIP LOCKED` وIdempotency.
 - [x] 5.9.1 تفعيل `@EnableScheduling` في تطبيق Spring حتى يعمل المجدول عند تفعيل الخاصية.
 - [x] 5.9.2 التحقق من أن `actor-id` يعود إلى هوية `ACTIVE` قبل بدء أي تسوية مجدولة؛ وإلا يفشل المجدول دون أثر مالي.
-- [ ] 5.10 تشغيل اختبارات Workflow/PostgreSQL والتزامن الفعلية قبل تفعيل المجدول في الإنتاج.
+- [x] 5.10 تشغيل اختبارات Workflow/PostgreSQL والتزامن الفعلية قبل تفعيل المجدول في الإنتاج؛ أثبت اختبار `TermDepositRepositoryConcurrencyIntegrationTests` أن عاملين متزامنين لا يحصلان على نفس الوديعة وأن `markMatured` غير قابل للتكرار.
 
 ## فحوص التشغيل المسجلة
 
@@ -117,6 +117,7 @@
 - `./mvnw -B -Dtest=InternalTransferValidationTests test`: نجح، 3 اختبارات، 0 فشل.
 - `./mvnw -B -Dtest=HmacPaymentProviderSignatureVerifierTests,PaymentProviderCallbackServiceTests test`: نجح، 6 اختبارات، 0 فشل.
 - `./mvnw -B -Dtest=TermDepositMaturitySchedulerTests test`: نجح، 3 اختبارات، 0 فشل.
+- `TermDepositRepositoryConcurrencyIntegrationTests` على GitHub Actions/PostgreSQL 17: نجح في التشغيل `40465069867`.
 - `./mvnw -B test`: لم يكتمل؛ 200 اختبارًا بدأ، منها 162 فشل تحميل سياق بسبب غياب `TEST_DATABASE_PASSWORD` المطلوب للملف التعريفي `test`، وليس بسبب assertion تم التحقق منه.
 - `git diff --check`: نجح.
 - أضيف `.github/workflows/ci.yml` لتشغيل compile و`verify` على GitHub Actions مع PostgreSQL 17؛ لم يُنفذ workflow من هذه البيئة بعد.
