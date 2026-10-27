@@ -95,6 +95,16 @@ final class IdentityAuthorizationTestSupport {
                   AND NOT EXISTS (SELECT 1 FROM ledger_accounts t WHERE t.created_by_user_id = u.id)
                   AND NOT EXISTS (SELECT 1 FROM transaction_engine_operations t WHERE t.created_by_user_id = u.id)
                   AND NOT EXISTS (SELECT 1 FROM account_products t WHERE t.created_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM bank_branches t WHERE t.created_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM account_product_interest_rate_versions t WHERE t.created_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM account_product_fee_versions t WHERE t.created_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM transaction_operation_fee_quotes t WHERE t.created_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM daily_closure_runs t WHERE t.created_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM compliance_decision_audit t WHERE t.actor_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM internal_transfers t WHERE t.created_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM payment_requests t WHERE t.created_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM payment_card_lifecycle_events t WHERE t.actor_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM term_deposits t WHERE t.created_by_user_id = u.id)
                 """);
         jdbc.update("DELETE FROM identity_roles r WHERE NOT EXISTS "
                 + "(SELECT 1 FROM identity_user_roles ur WHERE ur.role_id = r.id)");
