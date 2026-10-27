@@ -45,6 +45,16 @@ public class LoanApplicationRepository {
                 + "WHERE application_id = ? AND status = 'DRAFT'", workflowRequestId, id);
     }
 
+    public int approve(UUID id) {
+        return jdbc.update("UPDATE loan_applications SET status = 'APPROVED', updated_at = CURRENT_TIMESTAMP "
+                + "WHERE application_id = ? AND status = 'UNDER_REVIEW'", id);
+    }
+
+    public int markUnderReview(UUID id) {
+        return jdbc.update("UPDATE loan_applications SET status = 'UNDER_REVIEW', updated_at = CURRENT_TIMESTAMP "
+                + "WHERE application_id = ? AND status = 'SUBMITTED'", id);
+    }
+
     private LoanApplicationRecord map(ResultSet rs, int row) throws SQLException {
         return new LoanApplicationRecord(rs.getObject("application_id", UUID.class), rs.getString("application_number"),
                 rs.getObject("customer_profile_id", UUID.class), rs.getObject("disbursement_account_id", UUID.class),

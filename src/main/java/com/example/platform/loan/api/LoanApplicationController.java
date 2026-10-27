@@ -6,6 +6,8 @@ import com.example.platform.loan.application.LoanApplicationCommand;
 import com.example.platform.loan.application.LoanApplicationService;
 import com.example.platform.loan.application.LoanCreditAssessmentCommand;
 import com.example.platform.loan.application.LoanCreditAssessmentService;
+import com.example.platform.loan.application.ApproveLoanApplicationCommand;
+import com.example.platform.loan.application.LoanRepaymentService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,10 +23,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class LoanApplicationController {
     private final LoanApplicationService applications;
     private final LoanCreditAssessmentService creditAssessments;
+    private final LoanRepaymentService repayments;
 
-    public LoanApplicationController(LoanApplicationService applications, LoanCreditAssessmentService creditAssessments) {
+    public LoanApplicationController(LoanApplicationService applications, LoanCreditAssessmentService creditAssessments,
+            LoanRepaymentService repayments) {
         this.applications = applications;
         this.creditAssessments = creditAssessments;
+        this.repayments = repayments;
     }
 
     @PostMapping
@@ -50,5 +55,18 @@ public class LoanApplicationController {
     @GetMapping("/{applicationId}/credit-assessment")
     public LoanCreditAssessmentResponse getAssessment(@PathVariable UUID applicationId) {
         return LoanCreditAssessmentResponse.from(creditAssessments.get(applicationId));
+    }
+
+    @PostMapping("/{applicationId}/approve")
+    public LoanRepaymentScheduleResponse approve(@PathVariable UUID applicationId,
+            @Valid @RequestBody ApproveLoanApplicationRequest request) {
+        return LoanRepaymentScheduleResponse.from(repayments.approveAndSchedule(applicationId,
+                new ApproveLoanApplicationCommand(request.annualInterestRateBps(), request.installmentCount(),
+                        request.firstDueDate())));
+    }
+
+    @GetMapping("/{applicationId}/repayment-schedule")
+    public LoanRepaymentScheduleResponse getSchedule(@PathVariable UUID applicationId) {
+        return LoanRepaymentScheduleResponse.from(repayments.getSchedule(applicationId));
     }
 }
