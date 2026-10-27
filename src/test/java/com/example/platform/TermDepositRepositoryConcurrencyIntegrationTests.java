@@ -85,7 +85,7 @@ class TermDepositRepositoryConcurrencyIntegrationTests {
         jdbc.update("INSERT INTO workflow_requests(request_id, policy_id, policy_code, request_type, resource_type, resource_id, "
                 + "owner_user_id, created_by_user_id, reason_code, status, current_step, expires_at, decision_by_user_id, decision_at) "
                 + "VALUES (?, ?, ?, 'ACCOUNT_OPEN', 'CUSTOMER_PROFILE', ?, ?, ?, 'FIXTURE', 'APPROVED', 1, CURRENT_TIMESTAMP + INTERVAL '1 hour', ?, CURRENT_TIMESTAMP)",
-                workflowRequestId, workflowPolicyId, "TD_FIXTURE_" + compactId(workflowPolicyId), profileId, userId, userId);
+                workflowRequestId, workflowPolicyId, "TD_FIXTURE_" + compactId(workflowPolicyId), profileId, userId, userId, userId);
         jdbc.update("INSERT INTO customer_accounts(account_id, account_number, customer_profile_id, account_type, base_currency, "
                 + "ledger_control_account_id, product_id, status, open_workflow_request_id, last_workflow_request_id, created_by_user_id) "
                 + "VALUES (?, ?, ?, 'INDIVIDUAL', 'USD', ?, ?, 'PENDING_ACTIVATION', ?, ?, ?)",
