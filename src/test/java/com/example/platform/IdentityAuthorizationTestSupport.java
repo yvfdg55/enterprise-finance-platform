@@ -95,6 +95,10 @@ final class IdentityAuthorizationTestSupport {
                   AND NOT EXISTS (SELECT 1 FROM ledger_accounts t WHERE t.created_by_user_id = u.id)
                   AND NOT EXISTS (SELECT 1 FROM transaction_engine_operations t WHERE t.created_by_user_id = u.id)
                   AND NOT EXISTS (SELECT 1 FROM account_products t WHERE t.created_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM account_product_channel_branch_limits t
+                                  WHERE t.created_by_user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM customer_account_product_channel_branch_limit_snapshots t
+                                  WHERE t.captured_by_user_id = u.id)
                   AND NOT EXISTS (SELECT 1 FROM bank_branches t WHERE t.created_by_user_id = u.id)
                   AND NOT EXISTS (SELECT 1 FROM account_product_interest_rate_versions t WHERE t.created_by_user_id = u.id)
                   AND NOT EXISTS (SELECT 1 FROM account_product_fee_versions t WHERE t.created_by_user_id = u.id)

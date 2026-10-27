@@ -326,9 +326,17 @@ class AccountProductIntegrationTests {
 
     private void deleteTestProducts() {
         jdbc.update("""
-                DELETE FROM account_product_currencies
-                WHERE product_id IN (SELECT product_id FROM account_products WHERE product_code LIKE ?)
+                DELETE FROM account_product_channel_branch_limits
+                WHERE product_id IN (
+                    SELECT product_id FROM account_products
+                    WHERE product_code LIKE ? AND status = 'DRAFT'
+                )
                 """, PRODUCT_PREFIX + "%");
-        jdbc.update("DELETE FROM account_products WHERE product_code LIKE ?", PRODUCT_PREFIX + "%");
+        jdbc.update("""
+                DELETE FROM account_product_currencies
+                WHERE product_id IN (SELECT product_id FROM account_products
+                                     WHERE product_code LIKE ? AND status = 'DRAFT')
+                """, PRODUCT_PREFIX + "%");
+        jdbc.update("DELETE FROM account_products WHERE product_code LIKE ? AND status = 'DRAFT'", PRODUCT_PREFIX + "%");
     }
 }
