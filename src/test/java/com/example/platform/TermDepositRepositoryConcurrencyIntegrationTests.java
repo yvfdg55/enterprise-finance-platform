@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.UUID;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -35,6 +36,7 @@ class TermDepositRepositoryConcurrencyIntegrationTests {
     private UUID profileId;
     private UUID workflowPolicyId;
     private UUID workflowRequestId;
+    private UUID activationWorkflowId;
     private UUID ledgerAccountId;
     private UUID customerAccountId;
     private UUID productId;
@@ -47,6 +49,7 @@ class TermDepositRepositoryConcurrencyIntegrationTests {
         profileId = UUID.randomUUID();
         workflowPolicyId = UUID.randomUUID();
         workflowRequestId = UUID.randomUUID();
+        activationWorkflowId = UUID.randomUUID();
         ledgerAccountId = UUID.randomUUID();
         customerAccountId = UUID.randomUUID();
         productId = UUID.randomUUID();
@@ -55,28 +58,47 @@ class TermDepositRepositoryConcurrencyIntegrationTests {
 
         jdbc.update("INSERT INTO identity_users(id, status) VALUES (?, ?)", userId, IdentityUserStatus.ACTIVE.name());
         jdbc.update("INSERT INTO ledger_currency_policies(currency_code, fraction_digits, rounding_mode, configured_by_user_id) "
-                + "VALUES ('USD', 2, 'HALF_UP', ?)", userId);
-        jdbc.update("INSERT INTO ledger_accounts(account_id, account_code, account_type, name_en, name_ar, created_by_user_id) "
-                + "VALUES (?, ?, 'ASSET', 'Deposit fixture', 'اختبار وديعة', ?)",
-                ledgerAccountId, "TD" + compactId(ledgerAccountId), userId);
+                + "VALUES ('USD', 2, 'HALF_UP', ?) ON CONFLICT (currency_code) DO NOTHING", userId);
+        List<UUID> existingMappings = jdbc.query(
+                "SELECT ledger_control_account_id FROM customer_account_ledger_mappings WHERE account_type = 'INDIVIDUAL' AND currency_code = 'USD'",
+                (rs, row) -> rs.getObject(1, UUID.class));
+        if (existingMappings.isEmpty()) {
+            jdbc.update("INSERT INTO ledger_accounts(account_id, account_code, account_type, name_en, name_ar, created_by_user_id) "
+                    + "VALUES (?, ?, 'ASSET', 'Deposit fixture', 'اختبار وديعة', ?)",
+                    ledgerAccountId, "TD" + compactId(ledgerAccountId), userId);
+            jdbc.update("INSERT INTO customer_account_ledger_mappings(account_type, currency_code, ledger_control_account_id, configured_by_user_id) "
+                    + "VALUES ('INDIVIDUAL', 'USD', ?, ?)", ledgerAccountId, userId);
+        } else {
+            ledgerAccountId = existingMappings.getFirst();
+        }
         jdbc.update("INSERT INTO customer_profiles(id, identity_user_id, customer_type, profile_status) "
                 + "VALUES (?, ?, 'INDIVIDUAL', 'ACTIVE')", profileId, userId);
         jdbc.update("INSERT INTO workflow_policies(policy_id, policy_code, request_type, resource_type, requester_authority, default_expiry_minutes) "
-                + "VALUES (?, ?, 'CUSTOMER_ACCOUNT_OPEN', 'CUSTOMER_PROFILE', 'accounts:open:own', 60)",
+                + "VALUES (?, ?, 'ACCOUNT_OPEN', 'CUSTOMER_PROFILE', 'accounts:open:own', 60)",
                 workflowPolicyId, "TD_FIXTURE_" + compactId(workflowPolicyId));
-        jdbc.update("INSERT INTO workflow_requests(request_id, policy_id, policy_code, request_type, resource_type, resource_id, "
-                + "owner_user_id, created_by_user_id, reason_code, current_step, expires_at) "
-                + "VALUES (?, ?, ?, 'CUSTOMER_ACCOUNT_OPEN', 'CUSTOMER_PROFILE', ?, ?, ?, 'FIXTURE', 1, CURRENT_TIMESTAMP + INTERVAL '1 hour')",
-                workflowRequestId, workflowPolicyId, "TD_FIXTURE_" + compactId(workflowPolicyId), profileId, userId, userId);
-        jdbc.update("INSERT INTO customer_accounts(account_id, account_number, customer_profile_id, account_type, base_currency, "
-                + "ledger_control_account_id, status, open_workflow_request_id, last_workflow_request_id, created_by_user_id) "
-                + "VALUES (?, ?, ?, 'INDIVIDUAL', 'USD', ?, 'ACTIVE', ?, ?, ?)",
-                customerAccountId, "AC" + numericId(customerAccountId), profileId, ledgerAccountId,
-                workflowRequestId, workflowRequestId, userId);
         jdbc.update("INSERT INTO account_products(product_id, product_code, product_type, name_en, name_ar, status, created_by_user_id) "
-                + "VALUES (?, ?, 'TERM_DEPOSIT', 'Fixture term deposit', 'وديعة اختبار', 'DRAFT', ?)",
+                + "VALUES (?, ?, 'CURRENT_ACCOUNT', 'Fixture current account', 'حساب اختبار', 'DRAFT', ?)",
                 productId, "TD_PROD_" + compactId(productId), userId);
         jdbc.update("INSERT INTO account_product_currencies(product_id, currency_code) VALUES (?, 'USD')", productId);
+        jdbc.update("INSERT INTO account_product_customer_types(product_id, customer_type) VALUES (?, 'INDIVIDUAL')", productId);
+        jdbc.update("UPDATE account_products SET status = 'ACTIVE' WHERE product_id = ?", productId);
+        jdbc.update("INSERT INTO workflow_requests(request_id, policy_id, policy_code, request_type, resource_type, resource_id, "
+                + "owner_user_id, created_by_user_id, reason_code, status, current_step, expires_at, decision_by_user_id, decision_at) "
+                + "VALUES (?, ?, ?, 'ACCOUNT_OPEN', 'CUSTOMER_PROFILE', ?, ?, ?, 'FIXTURE', 'APPROVED', 1, CURRENT_TIMESTAMP + INTERVAL '1 hour', ?, CURRENT_TIMESTAMP)",
+                workflowRequestId, workflowPolicyId, "TD_FIXTURE_" + compactId(workflowPolicyId), profileId, userId, userId);
+        jdbc.update("INSERT INTO customer_accounts(account_id, account_number, customer_profile_id, account_type, base_currency, "
+                + "ledger_control_account_id, product_id, status, open_workflow_request_id, last_workflow_request_id, created_by_user_id) "
+                + "VALUES (?, ?, ?, 'INDIVIDUAL', 'USD', ?, ?, 'PENDING_ACTIVATION', ?, ?, ?)",
+                customerAccountId, "AC" + numericId(customerAccountId), profileId, ledgerAccountId,
+                productId, workflowRequestId, workflowRequestId, userId);
+        jdbc.update("INSERT INTO workflow_requests(request_id, policy_id, policy_code, request_type, resource_type, resource_id, "
+                + "owner_user_id, created_by_user_id, reason_code, status, current_step, expires_at, decision_by_user_id, decision_at) "
+                + "VALUES (?, ?, ?, 'ACCOUNT_ACTIVATE', 'CUSTOMER_ACCOUNT', ?, ?, ?, 'FIXTURE', 'APPROVED', 1, CURRENT_TIMESTAMP + INTERVAL '1 hour', ?, CURRENT_TIMESTAMP)",
+                activationWorkflowId, workflowPolicyId, "TD_FIXTURE_" + compactId(workflowPolicyId), customerAccountId, userId, userId, userId);
+        jdbc.update("INSERT INTO customer_account_workflow_actions(workflow_request_id, account_id, action_type, applied_by_user_id) "
+                + "VALUES (?, ?, 'ACTIVATE', ?)", activationWorkflowId, customerAccountId, userId);
+        jdbc.update("UPDATE customer_accounts SET status = 'ACTIVE', last_workflow_request_id = ? WHERE account_id = ?",
+                activationWorkflowId, customerAccountId);
         jdbc.update("INSERT INTO account_product_interest_rate_versions(rate_version_id, product_id, currency_code, version_no, "
                 + "rate_type, annual_rate, day_count_basis, accrual_frequency, effective_from, created_by_user_id) "
                 + "VALUES (?, ?, 'USD', 1, 'FIXED', 0.05, 'ACTUAL_365', 'DAILY', CURRENT_DATE - 1, ?)",
@@ -92,16 +114,6 @@ class TermDepositRepositoryConcurrencyIntegrationTests {
     @AfterEach
     void deleteFixture() {
         jdbc.update("DELETE FROM term_deposits WHERE deposit_id = ?", depositId);
-        jdbc.update("DELETE FROM account_product_interest_rate_versions WHERE rate_version_id = ?", rateVersionId);
-        jdbc.update("DELETE FROM account_product_currencies WHERE product_id = ?", productId);
-        jdbc.update("DELETE FROM account_products WHERE product_id = ?", productId);
-        jdbc.update("DELETE FROM customer_accounts WHERE account_id = ?", customerAccountId);
-        jdbc.update("DELETE FROM workflow_requests WHERE request_id = ?", workflowRequestId);
-        jdbc.update("DELETE FROM workflow_policies WHERE policy_id = ?", workflowPolicyId);
-        jdbc.update("DELETE FROM customer_profiles WHERE id = ?", profileId);
-        jdbc.update("DELETE FROM ledger_accounts WHERE account_id = ?", ledgerAccountId);
-        jdbc.update("DELETE FROM ledger_currency_policies WHERE currency_code = 'USD' AND configured_by_user_id = ?", userId);
-        jdbc.update("DELETE FROM identity_users WHERE id = ?", userId);
     }
 
     @Test
