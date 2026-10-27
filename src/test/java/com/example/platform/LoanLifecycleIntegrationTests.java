@@ -55,7 +55,7 @@ import org.springframework.web.server.ResponseStatusException;
 @SpringBootTest
 @ActiveProfiles("test")
 class LoanLifecycleIntegrationTests {
-    private static final String CURRENCY = "USD";
+    private static final String CURRENCY = "EGP";
     private static final Set<String> BORROWER = Set.of("loans:apply:own", "loans:read:own",
             "loans:contract:accept:own", "loans:simulate:repay:own", "customer:create:own",
             "workflow:requests:create", "accounts:open", "accounts:activate",
@@ -133,16 +133,21 @@ class LoanLifecycleIntegrationTests {
 
         UUID productManager = actor(Set.of("loans:products:manage", "privacy:data:access:highly_sensitive"));
         setActor(productManager);
-        var productVersion = demoProducts.create(new CreateLoanDemoProductVersionRequest("DEMO_USD_FIXED_V1",
+        String testProductCode = "EGP_LOAN_TEST";
+        var initialTestPolicy = demoProducts.create(new CreateLoanDemoProductVersionRequest(testProductCode,
+                CURRENCY, new BigDecimal("100.00"), new BigDecimal("10000.00"), 3, 24,
+                new BigDecimal("0.05"), new BigDecimal("0.01")));
+        assertEquals(1, initialTestPolicy.version());
+        var productVersion = demoProducts.create(new CreateLoanDemoProductVersionRequest(testProductCode,
                 CURRENCY, new BigDecimal("100.00"), new BigDecimal("10000.00"), 3, 24,
                 new BigDecimal("0.12"), BigDecimal.ZERO));
         assertEquals(2, productVersion.version());
         assertThrows(DataAccessException.class, () -> jdbc.update("UPDATE loan_demo_products SET annual_rate = 0.20 "
-                + "WHERE product_code = ? AND version_no = ?", "DEMO_USD_FIXED_V1", productVersion.version()));
+                + "WHERE product_code = ? AND version_no = ?", testProductCode, productVersion.version()));
 
         UUID offerMaker = actor(OFFER_MAKER);
         setActor(offerMaker);
-        var offer = loanLifecycle.createOffer(application.loanApplicationId(), "DEMO_USD_FIXED_V1",
+        var offer = loanLifecycle.createOffer(application.loanApplicationId(), testProductCode,
                 "loan-offer-" + UUID.randomUUID());
         assertThrows(DataAccessException.class, () -> jdbc.update("UPDATE loan_offers SET annual_rate = 0.20 "
                 + "WHERE offer_id = ?", offer.offerId()));
@@ -219,6 +224,14 @@ class LoanLifecycleIntegrationTests {
                 disbursementReversalKey).status());
         assertEquals("CANCELLED", loanLifecycle.reverseDisbursement(signed.contractId(),
                 disbursementReversalKey).status());
+    }
+
+    @Test
+    void legacyUsdExampleProductIsRetiredAndCannotBeSelectedForNewOffers() {
+        Integer activeExamples = jdbc.queryForObject("SELECT COUNT(*) FROM loan_demo_products "
+                + "WHERE product_code = 'DEMO_USD_FIXED_V1' AND version_no = 1 AND active = TRUE", Integer.class);
+
+        assertEquals(0, activeExamples);
     }
 
     private Fixture activeAccount(BigDecimal funding) {

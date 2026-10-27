@@ -1,6 +1,10 @@
 app:
   environment: prod
 
+loans:
+  simulation:
+    enabled: false
+
 spring:
   flyway:
     enabled: false
