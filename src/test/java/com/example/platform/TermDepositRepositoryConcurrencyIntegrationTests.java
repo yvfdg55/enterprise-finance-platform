@@ -82,7 +82,6 @@ class TermDepositRepositoryConcurrencyIntegrationTests {
                 productId, "TD_PROD_" + compactId(productId), userId);
         jdbc.update("INSERT INTO account_product_currencies(product_id, currency_code) VALUES (?, 'USD')", productId);
         jdbc.update("INSERT INTO account_product_customer_types(product_id, customer_type) VALUES (?, 'INDIVIDUAL')", productId);
-        jdbc.update("UPDATE account_products SET status = 'ACTIVE' WHERE product_id = ?", productId);
         jdbc.update("INSERT INTO workflow_requests(request_id, policy_id, policy_code, request_type, resource_type, resource_id, "
                 + "owner_user_id, created_by_user_id, reason_code, status, current_step, expires_at, decision_by_user_id, decision_at) "
                 + "VALUES (?, ?, ?, 'ACCOUNT_OPEN', 'CUSTOMER_PROFILE', ?, ?, ?, 'FIXTURE', 'APPROVED', 1, CURRENT_TIMESTAMP + INTERVAL '1 hour', ?, CURRENT_TIMESTAMP)",
@@ -108,6 +107,7 @@ class TermDepositRepositoryConcurrencyIntegrationTests {
                 + "rate_type, annual_rate, day_count_basis, accrual_frequency, effective_from, created_by_user_id) "
                 + "VALUES (?, ?, 'USD', 1, 'FIXED', 0.05, 'ACTUAL_365', 'DAILY', CURRENT_DATE - 1, ?)",
                 rateVersionId, productId, userId);
+        jdbc.update("UPDATE account_products SET status = 'ACTIVE' WHERE product_id = ?", productId);
         jdbc.update("INSERT INTO term_deposits(deposit_id, customer_account_id, owner_identity_user_id, rate_version_id, principal_amount, "
                 + "annual_rate, day_count_basis, currency_code, term_days, start_date, maturity_date, status, funding_state, "
                 + "idempotency_key_hash, request_hash, created_by_user_id) "
