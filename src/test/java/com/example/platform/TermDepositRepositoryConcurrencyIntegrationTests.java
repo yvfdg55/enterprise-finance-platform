@@ -86,6 +86,11 @@ class TermDepositRepositoryConcurrencyIntegrationTests {
                 + "owner_user_id, created_by_user_id, reason_code, status, current_step, expires_at, decision_by_user_id, decision_at) "
                 + "VALUES (?, ?, ?, 'ACCOUNT_OPEN', 'CUSTOMER_PROFILE', ?, ?, ?, 'FIXTURE', 'APPROVED', 1, CURRENT_TIMESTAMP + INTERVAL '1 hour', ?, CURRENT_TIMESTAMP)",
                 workflowRequestId, workflowPolicyId, "TD_FIXTURE_" + compactId(workflowPolicyId), profileId, userId, userId, userId);
+        jdbc.update("INSERT INTO account_product_interest_rate_versions(rate_version_id, product_id, currency_code, version_no, "
+                + "rate_type, annual_rate, day_count_basis, accrual_frequency, effective_from, created_by_user_id) "
+                + "VALUES (?, ?, 'USD', 1, 'FIXED', 0.05, 'ACTUAL_365', 'DAILY', CURRENT_DATE - 1, ?)",
+                rateVersionId, productId, userId);
+        jdbc.update("UPDATE account_products SET status = 'ACTIVE' WHERE product_id = ?", productId);
         jdbc.update("INSERT INTO customer_accounts(account_id, account_number, customer_profile_id, account_type, base_currency, "
                 + "ledger_control_account_id, product_id, status, open_workflow_request_id, last_workflow_request_id, created_by_user_id) "
                 + "VALUES (?, ?, ?, 'INDIVIDUAL', 'USD', ?, ?, 'PENDING_ACTIVATION', ?, ?, ?)",
@@ -103,11 +108,6 @@ class TermDepositRepositoryConcurrencyIntegrationTests {
                 + "VALUES (?, ?, 'ACTIVATE', ?)", activationWorkflowId, customerAccountId, userId);
         jdbc.update("UPDATE customer_accounts SET status = 'ACTIVE', last_workflow_request_id = ? WHERE account_id = ?",
                 activationWorkflowId, customerAccountId);
-        jdbc.update("INSERT INTO account_product_interest_rate_versions(rate_version_id, product_id, currency_code, version_no, "
-                + "rate_type, annual_rate, day_count_basis, accrual_frequency, effective_from, created_by_user_id) "
-                + "VALUES (?, ?, 'USD', 1, 'FIXED', 0.05, 'ACTUAL_365', 'DAILY', CURRENT_DATE - 1, ?)",
-                rateVersionId, productId, userId);
-        jdbc.update("UPDATE account_products SET status = 'ACTIVE' WHERE product_id = ?", productId);
         jdbc.update("INSERT INTO term_deposits(deposit_id, customer_account_id, owner_identity_user_id, rate_version_id, principal_amount, "
                 + "annual_rate, day_count_basis, currency_code, term_days, start_date, maturity_date, status, funding_state, "
                 + "idempotency_key_hash, request_hash, created_by_user_id) "
