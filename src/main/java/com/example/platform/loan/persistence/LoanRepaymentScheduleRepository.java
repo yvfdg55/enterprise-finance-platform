@@ -21,7 +21,7 @@ public class LoanRepaymentScheduleRepository {
     public LoanRepaymentScheduleRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
     public Optional<LoanRepaymentSchedule> findByApplicationId(UUID applicationId) {
-        List<LoanRepaymentSchedule> schedules = jdbc.query("SELECT * FROM loan_repayment_schedules WHERE application_id = ?", this::mapSchedule, applicationId);
+        List<LoanRepaymentSchedule> schedules = jdbc.query("SELECT * FROM loan_repayment_schedules WHERE application_id = ? AND superseded_at IS NULL", this::mapSchedule, applicationId);
         if (schedules.isEmpty()) return Optional.empty();
         LoanRepaymentSchedule s = schedules.getFirst();
         List<LoanRepaymentInstallment> lines = jdbc.query("SELECT * FROM loan_repayment_installments WHERE schedule_id = ? ORDER BY installment_number",
@@ -35,7 +35,7 @@ public class LoanRepaymentScheduleRepository {
         return jdbc.update("""
                 INSERT INTO loan_repayment_schedules(schedule_id, application_id, currency_code, principal_amount,
                     annual_interest_rate_bps, installment_count, first_due_date, total_interest, total_payable,
-                    created_by_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    created_by_user_id, created_at, superseded_at, supersedes_schedule_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
                 """, schedule.scheduleId(), schedule.applicationId(), schedule.currencyCode(), schedule.principalAmount(),
                 schedule.annualInterestRateBps(), schedule.installmentCount(), schedule.firstDueDate(), schedule.totalInterest(),
                 schedule.totalPayable(), schedule.createdByUserId(), schedule.createdAt());

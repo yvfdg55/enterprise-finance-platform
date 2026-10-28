@@ -88,4 +88,24 @@ public class LoanApplicationController {
     public java.util.Map<String, Integer> markOverdue() {
         return java.util.Map.of("markedOverdue", lifecycle.markOverdue(java.time.LocalDate.now()));
     }
+
+    @PostMapping("/{applicationId}/early-settlement")
+    public LoanPaymentResponse settleEarly(@PathVariable UUID applicationId,
+            @Valid @RequestBody LoanOperationsRequests.EarlySettlementRequest request) {
+        return LoanPaymentResponse.from(lifecycle.settleEarly(applicationId, request.idempotencyKey()));
+    }
+
+    @PostMapping("/{applicationId}/reschedule")
+    public LoanRepaymentScheduleResponse reschedule(@PathVariable UUID applicationId,
+            @Valid @RequestBody LoanOperationsRequests.RescheduleRequest request) {
+        return LoanRepaymentScheduleResponse.from(lifecycle.reschedule(applicationId, request.annualInterestRateBps(),
+                request.installmentCount(), request.firstDueDate(), request.reasonCode()));
+    }
+
+    @PostMapping("/ledger-mappings")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void configureLedgerMapping(@Valid @RequestBody LoanOperationsRequests.LedgerMappingRequest request) {
+        lifecycle.configureLedgerMapping(request.productCode(), request.currencyCode(), request.loanAssetAccountId(),
+                request.interestIncomeAccountId());
+    }
 }
