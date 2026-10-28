@@ -257,10 +257,13 @@ public class AccountProductService {
     @Transactional
     public AccountProductChannelLimitRecord configureChannelLimit(UUID productId, String channelCode, UUID branchId,
             String operationType, BigDecimal dailyCreditLimit, BigDecimal dailyDebitLimit,
-            Integer dailyTransactionCountLimit) {
+        Integer dailyTransactionCountLimit) {
         UUID actorId = requireActor("accounts:products:channel-limits:update");
         AccountProductRecord current = requireProduct(productId, true);
-        if (current.status() != AccountProductStatus.DRAFT || channelCode == null
+        if (current.status() != AccountProductStatus.DRAFT) {
+            throw conflict("ACCOUNT_PRODUCT_IMMUTABLE", "error.accounts.product_immutable");
+        }
+        if (channelCode == null
                 || !channelCode.matches("[A-Z_]{3,20}") || operationType == null
                 || !operationType.matches("(CREDIT|DEBIT|ANY)")
                 || (dailyCreditLimit == null && dailyDebitLimit == null && dailyTransactionCountLimit == null)

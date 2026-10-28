@@ -250,8 +250,8 @@ public class CustomerAccountRepository {
             parameters.add(side);
         }
         if (entryStatus != null) {
-            sql.append(" AND e.status = ?");
-            parameters.add(entryStatus);
+            sql.append(" AND m.reversal_of_movement_id IS "
+                    + ("POSTED".equals(entryStatus) ? "NULL" : "NOT NULL"));
         }
         sql.append(" ORDER BY e.posted_at DESC, m.movement_id DESC LIMIT ? OFFSET ?");
         parameters.add(size);
@@ -292,8 +292,8 @@ public class CustomerAccountRepository {
             parameters.add(side);
         }
         if (entryStatus != null) {
-            sql.append(" AND e.status = ?");
-            parameters.add(entryStatus);
+            sql.append(" AND m.reversal_of_movement_id IS "
+                    + ("POSTED".equals(entryStatus) ? "NULL" : "NOT NULL"));
         }
         Long count = jdbc.queryForObject(sql.toString(), Long.class, parameters.toArray());
         return count == null ? 0 : count;
