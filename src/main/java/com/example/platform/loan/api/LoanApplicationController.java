@@ -8,6 +8,7 @@ import com.example.platform.loan.application.LoanCreditAssessmentCommand;
 import com.example.platform.loan.application.LoanCreditAssessmentService;
 import com.example.platform.loan.application.ApproveLoanApplicationCommand;
 import com.example.platform.loan.application.LoanRepaymentService;
+import com.example.platform.loan.application.LoanLifecycleService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,12 +25,14 @@ public class LoanApplicationController {
     private final LoanApplicationService applications;
     private final LoanCreditAssessmentService creditAssessments;
     private final LoanRepaymentService repayments;
+    private final LoanLifecycleService lifecycle;
 
     public LoanApplicationController(LoanApplicationService applications, LoanCreditAssessmentService creditAssessments,
-            LoanRepaymentService repayments) {
+            LoanRepaymentService repayments, LoanLifecycleService lifecycle) {
         this.applications = applications;
         this.creditAssessments = creditAssessments;
         this.repayments = repayments;
+        this.lifecycle = lifecycle;
     }
 
     @PostMapping
@@ -68,5 +71,21 @@ public class LoanApplicationController {
     @GetMapping("/{applicationId}/repayment-schedule")
     public LoanRepaymentScheduleResponse getSchedule(@PathVariable UUID applicationId) {
         return LoanRepaymentScheduleResponse.from(repayments.getSchedule(applicationId));
+    }
+
+    @PostMapping("/{applicationId}/disburse")
+    public java.util.Map<String, UUID> disburse(@PathVariable UUID applicationId) {
+        return java.util.Map.of("ledgerEntryId", lifecycle.disburse(applicationId));
+    }
+
+    @PostMapping("/installments/{installmentId}/collect")
+    public LoanPaymentResponse collect(@PathVariable UUID installmentId,
+            @Valid @RequestBody CollectLoanInstallmentRequest request) {
+        return LoanPaymentResponse.from(lifecycle.collect(installmentId, request.amount(), request.idempotencyKey()));
+    }
+
+    @PostMapping("/delinquency/mark-overdue")
+    public java.util.Map<String, Integer> markOverdue() {
+        return java.util.Map.of("markedOverdue", lifecycle.markOverdue(java.time.LocalDate.now()));
     }
 }
