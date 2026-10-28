@@ -78,7 +78,7 @@ public class LoanLifecycleService {
             throw error(HttpStatus.BAD_REQUEST,"LOAN_PAYMENT_INVALID","error.loan.payment_invalid");
         String key=hash(idempotencyKey);
         var previous=lifecycle.findPaymentByKey(key);
-        if (previous.isPresent()) return new LoanPaymentResult(previous.get().id(),previous.get().installmentId(),previous.get().ledgerEntryId(),previous.get().amount(),previous.get().principal(),previous.get().interest(),"PAID",previous.get().paidAt());
+        if (previous.isPresent()) return new LoanPaymentResult(previous.get().id(),previous.get().installmentId(),previous.get().ledgerEntryId(),previous.get().amount(),previous.get().principal(),previous.get().interest(),previous.get().status(),previous.get().paidAt());
         Installment installment=lifecycle.findInstallmentForUpdate(installmentId).orElseThrow(()->error(HttpStatus.NOT_FOUND,"LOAN_INSTALLMENT_NOT_FOUND","error.loan.installment_not_found"));
         LoanApplicationRecord app=requireApplication(installment.applicationId());
         if (app.status()!=LoanApplicationStatus.APPROVED) throw error(HttpStatus.CONFLICT,"LOAN_NOT_APPROVED","error.loan.not_approved");
