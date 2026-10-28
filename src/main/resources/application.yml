@@ -78,3 +78,7 @@ payment:
     # Keep callbacks fail-closed until a provider-specific secret is managed securely.
     signature-mode: ${PAYMENT_CALLBACK_SIGNATURE_MODE:disabled}
     hmac-secrets: ${PAYMENT_CALLBACK_HMAC_SECRETS:}
+
+card:
+  issuance:
+    mode: ${CARD_ISSUANCE_MODE:local}
