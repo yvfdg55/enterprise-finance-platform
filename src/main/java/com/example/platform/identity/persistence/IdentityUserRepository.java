@@ -4,6 +4,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.example.platform.identity.domain.IdentityUser;
+import com.example.platform.identity.domain.IdentityUserStatus;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -24,4 +25,6 @@ public interface IdentityUserRepository extends JpaRepository<IdentityUser, UUID
     Optional<IdentityUser> findWithRolesAndPermissionsByLoginId(String loginId);
 
     boolean existsByIdAndRoles_Id(UUID userId, UUID roleId);
+
+    boolean existsByIdAndStatus(UUID userId, IdentityUserStatus status);
 }
