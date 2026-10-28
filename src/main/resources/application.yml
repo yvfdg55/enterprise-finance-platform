@@ -72,3 +72,9 @@ term-deposit:
     poll-interval: ${TERM_DEPOSIT_MATURITY_SCHEDULER_POLL_INTERVAL:300000}
     batch-size: ${TERM_DEPOSIT_MATURITY_SCHEDULER_BATCH_SIZE:25}
     actor-id: ${TERM_DEPOSIT_MATURITY_SCHEDULER_ACTOR_ID:}
+
+payment:
+  callbacks:
+    # Keep callbacks fail-closed until a provider-specific secret is managed securely.
+    signature-mode: ${PAYMENT_CALLBACK_SIGNATURE_MODE:disabled}
+    hmac-secrets: ${PAYMENT_CALLBACK_HMAC_SECRETS:}
