@@ -73,6 +73,11 @@ term-deposit:
     batch-size: ${TERM_DEPOSIT_MATURITY_SCHEDULER_BATCH_SIZE:25}
     actor-id: ${TERM_DEPOSIT_MATURITY_SCHEDULER_ACTOR_ID:}
 
+reconciliation:
+  scheduler:
+    enabled: ${RECONCILIATION_SCHEDULER_ENABLED:false}
+    poll-interval: ${RECONCILIATION_SCHEDULER_POLL_INTERVAL:86400000}
+
 payment:
   callbacks:
     # Keep callbacks fail-closed until a provider-specific secret is managed securely.
