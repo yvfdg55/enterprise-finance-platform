@@ -28,7 +28,7 @@ public class BankingReportingService {
     @Transactional(readOnly = true)
     public BankingReport overview() {
         return new BankingReport(Instant.now(), BANK_ZONE.getId(), true, List.of(
-                accounts(), products(), balances(), operations(), limits(), interest(), fees()),
+                accounts(), products(), balances(), trialBalance(), operations(), limits(), interest(), fees()),
                 reconciliationSummary());
     }
 
@@ -50,6 +50,34 @@ public class BankingReportingService {
             metrics.put(currency + ".balance", String.valueOf(row.get("balance")));
         }
         return new ReportSection("balances", scalar("SELECT COUNT(DISTINCT account_id) FROM customer_account_ledger_movements"), metrics);
+    }
+    /**
+     * Read-only trial balance from posted journal lines. No account classification or
+     * sign convention is invented here: debit, credit, and debit-minus-credit are
+     * exposed explicitly for the accounting reviewer.
+     */
+    private ReportSection trialBalance() {
+        Map<String, String> metrics = new LinkedHashMap<>();
+        long rows = 0;
+        for (var row : jdbc.queryForList("""
+                SELECT a.account_code, a.account_type, l.currency_code,
+                       COALESCE(SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE 0 END), 0) AS debit_total,
+                       COALESCE(SUM(CASE WHEN l.side = 'CREDIT' THEN l.amount ELSE 0 END), 0) AS credit_total,
+                       COALESCE(SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE -l.amount END), 0) AS net_debit
+                FROM ledger_accounts a
+                JOIN ledger_journal_lines l ON l.account_id = a.account_id
+                JOIN ledger_journal_entries e ON e.entry_id = l.entry_id
+                WHERE e.status IN ('POSTED', 'REVERSED')
+                GROUP BY a.account_code, a.account_type, l.currency_code
+                ORDER BY a.account_code, l.currency_code
+                """)) {
+            String key = row.get("account_type") + "." + row.get("account_code") + "." + row.get("currency_code");
+            metrics.put(key + ".debit", String.valueOf(row.get("debit_total")));
+            metrics.put(key + ".credit", String.valueOf(row.get("credit_total")));
+            metrics.put(key + ".debit_minus_credit", String.valueOf(row.get("net_debit")));
+            rows++;
+        }
+        return new ReportSection("trial_balance", rows, metrics);
     }
     private ReportSection operations() {
         Map<String,String> metrics = new LinkedHashMap<>();
