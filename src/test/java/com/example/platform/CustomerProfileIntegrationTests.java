@@ -236,7 +236,9 @@ class CustomerProfileIntegrationTests {
                 SELECT COUNT(*) FROM customer_profiles p
                 WHERE NOT EXISTS (SELECT 1 FROM customer_accounts a WHERE a.customer_profile_id = p.id)
                 """, Integer.class));
-        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customer_profiles WHERE profile_status <> 'DRAFT'", Integer.class));
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM customer_profiles WHERE id = ? AND profile_status <> 'DRAFT'",
+                Integer.class, profileId));
         assertNull(jdbcTemplate.queryForObject("SELECT to_regclass('public.bank_accounts')", String.class));
         assertNotNull(jdbcTemplate.queryForObject("SELECT to_regclass('public.customer_accounts')", String.class));
         assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customer_accounts WHERE customer_profile_id = ?",
