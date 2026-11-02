@@ -1,6 +1,6 @@
 # Enterprise Finance Platform — project foundation
 
-أساس تقني لمنصة مؤسسية باستخدام Java 21 وSpring Boot 3 وMaven ببنية **Modular Monolith**، ويشمل identity وcustomer وKYC وaudit وworkflow وprivacy ووحدتي `ledger` و`accounts` ووحدة `balance` للحجوزات والرصيد المتاح، ووحدة `transaction-engine` لتنسيق دورة العملية المحلية. توفّر `accounts` سجل حسابات عملاء متوافقاً مع دفتر فرعي غير قابل للتعديل عبر التطبيق ومطابقة إلى GL؛ ولا توفر حساباً مصرفياً أو مدفوعات أو تحويلات أو قروضاً. عقود الفحص وOCR والتحقق الرسمي غير مهيأة افتراضياً، ولا تستخدم بيانات أو أموال حقيقية.
+أساس تقني لمنصة مصرفية تجريبية باستخدام Java 21 وSpring Boot 3 وMaven ببنية **Modular Monolith**. يشمل identity وcustomer وKYC وaudit وworkflow وprivacy وledger وaccounts وbalance وtransaction-engine، إضافةً إلى الفروع والمنتجات والتحويلات الداخلية والمدفوعات القابلة للتكامل والبطاقات الرقمية التجريبية والودائع لأجل والقروض والامتثال. لا تزال التكاملات الخارجية ومزودو KYC والدفع والبطاقات غير مفعّلة افتراضياً، ولا يستخدم المشروع أموالاً أو بيانات حقيقية. راجع [وثيقة الحالة الحالية وما تبقى](CURRENT_STATUS_AND_REMAINING_WORK.md) قبل اعتبار أي قدرة جاهزة للإنتاج.
 
 ## المتطلبات
 
@@ -53,7 +53,7 @@ SPRING_PROFILES_ACTIVE=test ./mvnw clean verify
 
 ## ترحيلات PostgreSQL باستخدام Flyway
 
-تُحفظ ملفات SQL في `src/main/resources/db/migration` وتُسمّى بالنمط `V<version>__<description>.sql`؛ مثلاً `V2__add_example_index.sql`. أنشئ ملفاً جديداً لكل تغيير، ولا تعدّل ملف ترحيل سبق تطبيقه. Flyway يسجل التطبيقات في `flyway_schema_history` ويتخطى الإصدارات المسجلة عند إعادة تشغيل التطبيق. الترحيلات مفعلة تلقائياً في `dev` و`test` فقط. يضيف V1 جدول التحقق التقني، ثم مخططات الهوية والجلسات وMFA والعملاء وKYC، ويضيف V10 سجل التدقيق المركزي، وV11 سير الموافقات، وV12 حوكمة الخصوصية وسياسات الاحتفاظ، وV13 أساس ledger الداخلي، وV14 حارس القيم الرقمية المنتهية والمحدودة، وV15 سجل حسابات العملاء وربط subledger، وV16 سياسات الأرصدة والحجوزات غير القابلة للتعديل، وV17 سجل دورة transaction-engine وروابط GL والحجوزات؛ لا توجد وظائف مدفوعات أو تحويلات أو قروض. Hibernate مضبوط على `ddl-auto=validate` للتحقق من تطابق الـEntities مع المخطط دون إنشاء الجداول أو تعديلها.
+تُحفظ ملفات SQL في `src/main/resources/db/migration` وتُسمّى بالنمط `V<version>__<description>.sql`؛ مثلاً `V2__add_example_index.sql`. أنشئ ملفاً جديداً لكل تغيير، ولا تعدّل ملف ترحيل سبق تطبيقه. Flyway يسجل التطبيقات في `flyway_schema_history` ويتخطى الإصدارات المسجلة عند إعادة تشغيل التطبيق. الترحيلات الحالية تمتد من `V1` إلى `V57` وتشمل الهوية وKYC والتدقيق وGL والحسابات والأرصدة والتحويلات الداخلية والمدفوعات والبطاقات والودائع والقروض والامتثال. Hibernate مضبوط على `ddl-auto=validate` للتحقق من تطابق الـEntities مع المخطط دون إنشاء الجداول أو تعديلها.
 
 بعد تشغيل قاعدة البيئة المطلوبة، يبدأ التطبيق ويرحل المخطط تلقائياً:
 
@@ -72,11 +72,11 @@ SELECT version, script, success FROM flyway_schema_history ORDER BY installed_ra
 SELECT to_regclass('public.platform_migration_probe');
 ```
 
-يجب أن تظهر الإصدارات `1` إلى `17` بحالة نجاح، وأن تكون جداول `platform_migration_probe` و`identity_users` و`customer_profiles` و`individual_customer_details` و`company_customer_details` و`kyc_cases` و`kyc_documents` و`audit_events` و`workflow_requests` و`privacy_data_categories` و`privacy_retention_policies` و`privacy_data_requests` و`privacy_legal_holds` و`ledger_currency_policies` و`ledger_accounts` و`ledger_journal_entries` و`ledger_journal_lines` و`ledger_idempotency_requests` و`customer_account_ledger_mappings` و`customer_accounts` و`customer_account_workflow_actions` و`customer_account_ledger_movements` و`customer_account_balance_policy_versions` و`customer_account_balance_policy_heads` و`customer_account_balance_reservations` و`customer_account_balance_idempotency` و`transaction_engine_operations` و`SPRING_SESSION` موجودة. تحتفظ جداول التدقيق القديمة كسجل مصدر تاريخي؛ ينسخ V10 محتواها إلى الجدول المركزي وتكتب التطبيق الأحداث الجديدة فيه فقط. في الإنتاج يظل Flyway معطلاً عند إقلاع التطبيق، لذلك يجب تطبيق الترحيلات الجديدة عبر مسار ترحيل مضبوط قبل نشر الإصدار. عند فشل ترحيل في `dev` أو `test` يفشل بدء التطبيق بوضوح.
+يجب أن تظهر الإصدارات `1` إلى `57` بحالة نجاح، مع التحقق من الجداول التي تضيفها الوحدات الحالية. تحتفظ جداول التدقيق القديمة كسجل مصدر تاريخي؛ ينسخ V10 محتواها إلى الجدول المركزي وتكتب التطبيق الأحداث الجديدة فيه فقط. في الإنتاج يظل Flyway معطلاً عند إقلاع التطبيق، لذلك يجب تطبيق الترحيلات الجديدة عبر مسار ترحيل مضبوط قبل نشر الإصدار. عند فشل ترحيل في `dev` أو `test` يفشل بدء التطبيق بوضوح.
 
 ## الوصول إلى البيانات والمعاملات
 
-يستخدم المشروع `spring-boot-starter-data-jpa` وSpring Data repositories لوحدتي identity وcustomer وجدول التحقق التقني، وتستخدم وحدات KYC وaudit وworkflow وprivacy وledger وaccounts وbalance وtransaction-engine `JdbcTemplate` وفق حدودها. لا توجد كيانات JPA مالية أو حسابات مصرفية للعملاء؛ جداول V13/V14/V15/V16/V17 هي أساس سجل محاسبي داخلي وحسابات subledger وسياسات الرصيد والحجوزات وسجل العمليات فقط. لا تعدّل المخطط عبر Hibernate: الإعداد المشترك `spring.jpa.hibernate.ddl-auto=validate`، و`spring.jpa.open-in-view=false`.
+يستخدم المشروع `spring-boot-starter-data-jpa` وSpring Data repositories لوحدتي identity وcustomer وجدول التحقق التقني، وتستخدم الوحدات المالية وKYC والتدقيق وworkflow وprivacy `JdbcTemplate` وفق حدودها. الوحدات الحالية توفر حسابات عملاء ودفترًا فرعيًا وتحويلات داخلية وودائع وقروضًا تجريبية؛ لكنها لا تعني وجود تسوية مصرفية خارجية أو جاهزية إنتاجية. لا تعدّل المخطط عبر Hibernate: الإعداد المشترك `spring.jpa.hibernate.ddl-auto=validate`، و`spring.jpa.open-in-view=false`.
 
 اجعل حدود المعاملة في خدمة حالة الاستخدام لا في Controller: ابدأ الكتابة بـ`@Transactional`، واستخدم `@Transactional(readOnly = true)` لعمليات القراءة فقط. معاملات Spring الافتراضية `REQUIRED` تسمح لعدة استدعاءات Repository بالانضمام إلى معاملة حالة الاستخدام. لا تمسك استثناءات قاعدة البيانات داخل المعاملة ولا تواصل العمل بعدها؛ دعها تصعد كي يحدث rollback عند الفشل.
 
