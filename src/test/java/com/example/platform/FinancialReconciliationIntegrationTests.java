@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import com.example.platform.reconciliation.application.FinancialReconciliationService;
@@ -328,10 +329,12 @@ class FinancialReconciliationIntegrationTests {
     @Test
     void blockedInvariantCasesAreNotClaimedAsDetected() {
         ReconciliationReport report = service.reconcile(Locale.ENGLISH);
-        List<String> blocked = List.of("GL-003", "GL-005", "SUBLEDGER-006", "RESERVATION-001", "RESERVATION-003");
+        Set<String> blocked = Set.of("GL-003", "GL-005", "SUBLEDGER-006", "RESERVATION-004",
+                "RESERVATION-005", "OPERATION-006");
+        assertEquals(blocked, Set.copyOf(report.blockedRuleIds()));
         assertTrue(blocked.stream().allMatch(id -> report.blockedRuleIds().contains(id)
                 || !report.findings().stream().anyMatch(f -> f.ruleId().equals(id))));
-        assertFalse(report.findings().stream().anyMatch(f -> f.ruleId().equals("SUBLEDGER-006")));
+        assertTrue(report.findings().stream().noneMatch(f -> blocked.contains(f.ruleId())));
     }
 
     private ReconciliationReport reconcileWithoutWrites(Fixture f) {
