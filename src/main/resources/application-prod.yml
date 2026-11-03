@@ -1,6 +1,7 @@
 app:
   environment: prod
   financial:
+    target-jurisdiction: EG
     currency-reference-enforcement: true
     chart-of-accounts-enforcement: true
 
