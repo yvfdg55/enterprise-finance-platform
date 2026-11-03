@@ -3,6 +3,7 @@ package com.example.platform.reconciliation.application;
 import java.util.Locale;
 
 import com.example.platform.reconciliation.domain.ReconciliationReport;
+import com.example.platform.reconciliation.persistence.ReconciliationHistoryRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -22,14 +23,18 @@ public class FinancialReconciliationScheduler {
     private static final Logger log = LoggerFactory.getLogger(FinancialReconciliationScheduler.class);
 
     private final FinancialReconciliationService reconciliation;
+    private final ReconciliationHistoryRepository history;
 
-    public FinancialReconciliationScheduler(FinancialReconciliationService reconciliation) {
+    public FinancialReconciliationScheduler(FinancialReconciliationService reconciliation,
+            ReconciliationHistoryRepository history) {
         this.reconciliation = reconciliation;
+        this.history = history;
     }
 
     @Scheduled(fixedDelayString = "${reconciliation.scheduler.poll-interval:86400000}")
     public void runReadOnlyScan() {
         ReconciliationReport report = reconciliation.reconcile(Locale.ENGLISH);
+        history.save(report);
         if (report.findings().isEmpty()) {
             log.info("Financial reconciliation completed cleanly: runId={}, enabledRules={}, queryCount={}",
                     report.reconciliationRunId(), report.enabledRuleCount(), report.queryCount());
