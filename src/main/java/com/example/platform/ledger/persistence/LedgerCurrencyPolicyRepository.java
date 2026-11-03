@@ -25,6 +25,17 @@ public class LedgerCurrencyPolicyRepository {
                 mapper(), currencyCode).stream().findFirst();
     }
 
+    public boolean hasApprovedReference(String currencyCode, int fractionDigits) {
+        Integer count = jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM ledger_currency_reference_catalog
+                WHERE currency_code = ?
+                  AND fraction_digits = ?
+                  AND lifecycle_status = 'APPROVED'
+                """, Integer.class, currencyCode, fractionDigits);
+        return count != null && count == 1;
+    }
+
     public int insert(LedgerCurrencyPolicy policy) {
         return jdbc.update("""
                 INSERT INTO ledger_currency_policies(currency_code, fraction_digits, rounding_mode,

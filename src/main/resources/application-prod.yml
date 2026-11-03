@@ -1,5 +1,7 @@
 app:
   environment: prod
+  financial:
+    currency-reference-enforcement: true
 
 spring:
   flyway:
