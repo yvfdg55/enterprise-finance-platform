@@ -2,6 +2,7 @@ app:
   environment: prod
   financial:
     currency-reference-enforcement: true
+    chart-of-accounts-enforcement: true
 
 spring:
   flyway:

@@ -10,8 +10,10 @@ import com.example.platform.audit.domain.AuditEventDraft;
 import com.example.platform.audit.domain.AuditOutcome;
 import com.example.platform.ledger.domain.LedgerAccountRecord;
 import com.example.platform.ledger.domain.LedgerException;
+import com.example.platform.ledger.persistence.LedgerChartOfAccountsRepository;
 import com.example.platform.ledger.persistence.LedgerAccountRepository;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,17 +23,27 @@ public class LedgerAccountService {
 
     private static final Pattern ACCOUNT_CODE = Pattern.compile("[A-Z0-9][A-Z0-9._-]{0,31}");
     private final LedgerAccountRepository accounts;
+    private final LedgerChartOfAccountsRepository chartReleases;
     private final AuditEventService auditEvents;
+    private final boolean chartEnforcement;
 
-    public LedgerAccountService(LedgerAccountRepository accounts, AuditEventService auditEvents) {
+    public LedgerAccountService(LedgerAccountRepository accounts, LedgerChartOfAccountsRepository chartReleases,
+            AuditEventService auditEvents,
+            @Value("${app.financial.chart-of-accounts-enforcement:false}") boolean chartEnforcement) {
         this.accounts = accounts;
+        this.chartReleases = chartReleases;
         this.auditEvents = auditEvents;
+        this.chartEnforcement = chartEnforcement;
     }
 
     @Transactional
     public LedgerAccountRecord create(CreateLedgerAccount command) {
         UUID actorId = LedgerAuthorization.require("ledger:accounts:manage");
         validate(command);
+        if (chartEnforcement && !chartReleases.hasApprovedRelease()) {
+            throw new LedgerException(HttpStatus.CONFLICT, "LEDGER_CHART_OF_ACCOUNTS_NOT_APPROVED",
+                    "error.ledger.chart_of_accounts_not_approved");
+        }
         if (command.parentAccountId() != null) {
             LedgerAccountRecord parent = accounts.findById(command.parentAccountId(), true).orElseThrow(() ->
                     new LedgerException(HttpStatus.CONFLICT, "LEDGER_ACCOUNT_PARENT_INVALID",
