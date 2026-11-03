@@ -55,6 +55,7 @@ public class DailyClosureService {
                 long count = jdbc.queryForObject("SELECT COUNT(*) FROM customer_account_balance_reservations WHERE status='ACTIVE' AND expires_at IS NOT NULL AND expires_at <= ?", Long.class, java.sql.Timestamp.from(run.cutoffAt()));
                 return count == 0 ? "expired_active_reservations=0" : "expired_active_reservations=" + count;
             });
+            step(runId, "TRIAL_BALANCE_CHECK", () -> trialBalanceEvidence(run.cutoffAt()));
             step(runId, "READ_ONLY_RECONCILIATION", () -> {
                 var report = reconciliation.reconcile(java.util.Locale.ENGLISH);
                 return report.cleanForEnabledRules() ? "findings=0" : "findings=" + report.findings().size();
@@ -64,6 +65,25 @@ public class DailyClosureService {
             runs.fail(runId, failure.code);
         }
         return runs.find(runId, false).orElseThrow();
+    }
+
+    private String trialBalanceEvidence(Instant cutoffAt) {
+        var imbalances = jdbc.query("""
+                SELECT l.currency_code,
+                       COALESCE(SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE 0 END), 0) AS debit_total,
+                       COALESCE(SUM(CASE WHEN l.side = 'CREDIT' THEN l.amount ELSE 0 END), 0) AS credit_total
+                FROM ledger_journal_lines l
+                JOIN ledger_journal_entries e ON e.entry_id = l.entry_id
+                WHERE e.status IN ('POSTED', 'REVERSED')
+                  AND e.posted_at < ?
+                GROUP BY l.currency_code
+                HAVING COALESCE(SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE 0 END), 0)
+                    <> COALESCE(SUM(CASE WHEN l.side = 'CREDIT' THEN l.amount ELSE 0 END), 0)
+                ORDER BY l.currency_code
+                """, (rs, row) -> rs.getString("currency_code") + ":debit="
+                        + rs.getBigDecimal("debit_total") + ":credit=" + rs.getBigDecimal("credit_total"),
+                java.sql.Timestamp.from(cutoffAt));
+        return imbalances.isEmpty() ? "imbalanced_currencies=0" : "imbalanced_currencies=" + String.join(",", imbalances);
     }
 
     @Transactional(readOnly = true)
@@ -78,6 +98,7 @@ public class DailyClosureService {
             String evidence = work.run();
             if (evidence.startsWith("pending_operations=") && !evidence.endsWith("=0")
                     || evidence.startsWith("expired_active_reservations=") && !evidence.endsWith("=0")
+                    || evidence.startsWith("imbalanced_currencies=") && !"imbalanced_currencies=0".equals(evidence)
                     || evidence.startsWith("findings=") && !evidence.endsWith("=0")) {
                 throw new StepFailure(code + "_NOT_CLEAR");
             }
