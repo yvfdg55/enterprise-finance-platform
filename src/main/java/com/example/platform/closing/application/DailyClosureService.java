@@ -38,7 +38,7 @@ public class DailyClosureService {
 
     @Transactional
     public DailyClosureRunRecord execute(UUID runId) {
-        require("operations:eod:start");
+        require("operations:eod:execute");
         DailyClosureRunRecord run = runs.find(runId, true).orElseThrow();
         if ("COMPLETED".equals(run.status())) return run;
         runs.start(runId);
