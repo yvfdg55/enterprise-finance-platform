@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.database.session import AsyncSessionLocal
-from app.ingestion.queue import IngestionQueue
+from app.ingestion.queue import IngestionQueue, RedisIngestionQueue
 from app.ingestion.service import IngestionError, IngestionService
 from app.ingestion.validation import UploadValidationError
 from app.models import Document, DocumentElement, DocumentProcessingJob, DocumentVersion
@@ -16,7 +16,7 @@ from app.models import Document, DocumentElement, DocumentProcessingJob, Documen
 router = APIRouter(prefix='/documents', tags=['documents'])
 settings = get_settings()
 ingestion_service = IngestionService(AsyncSessionLocal)
-ingestion_queue = IngestionQueue(ingestion_service)
+ingestion_queue = RedisIngestionQueue(ingestion_service, settings) if settings.ingestion_queue_backend == 'redis' else IngestionQueue(ingestion_service)
 
 
 def _tenant(value: str) -> UUID:
@@ -50,7 +50,9 @@ async def upload_document(
         code = str(exc)
         raise HTTPException(status_code=409 if code == 'invalid_idempotency_key' else 422, detail=code) from exc
     if not existing:
-        ingestion_queue.enqueue(job.id)
+        enqueue_result = ingestion_queue.enqueue(job.id)
+        if hasattr(enqueue_result, '__await__'):
+            await enqueue_result
     return {'document_id': str(document.id), 'version_id': str(version.id), 'job_id': str(job.id), 'status': job.status, 'idempotent_replay': existing}
 
 

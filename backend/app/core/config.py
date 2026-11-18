@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     clamav_port: int = Field(default=3310, gt=0)
     ingestion_max_retries: int = Field(default=3, ge=0)
     ingestion_retry_backoff_seconds: float = Field(default=2.0, gt=0)
+    ingestion_queue_backend: Literal['memory', 'redis'] = 'memory'
+    ingestion_queue_name: str = 'enterprisemind:ingestion'
 
     @field_validator('app_env', mode='before')
     @classmethod

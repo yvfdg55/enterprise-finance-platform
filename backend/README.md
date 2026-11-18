@@ -83,6 +83,14 @@ curl -X POST http://localhost:8000/documents/upload \
 
 Use `GET /documents/{document_id}/processing-status` to track the job and `GET /documents/{document_id}/elements` to retrieve extracted elements with page/sheet/row provenance. Set `MALWARE_SCANNER=clamav` to require the ClamAV adapter; local development defaults to the explicitly named `noop` scanner and must not be used as a production security control.
 
+For a multi-process deployment, set `INGESTION_QUEUE_BACKEND=redis` and run one or more worker processes:
+
+```bash
+PYTHONPATH=. python -m app.ingestion.worker
+```
+
+The default `memory` queue is convenient for local development and tests. Redis mode makes enqueueing durable across API replicas and allows horizontal worker scaling.
+
 PDFs with no extractable text are rendered page-by-page and passed to the configured OCR provider. PaddleOCR is an optional deployment dependency; the default provider records the page as scanned and produces no text until OCR is installed/configured. This prevents silently treating an image-only PDF as an empty valid document.
 
 ## Environment and security
