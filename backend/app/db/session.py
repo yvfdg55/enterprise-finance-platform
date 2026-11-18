@@ -1,27 +1,5 @@
-from collections.abc import AsyncGenerator
+"""Backward-compatible import path for the database session."""
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from app.database.session import AsyncSessionLocal, check_database, engine, get_db
 
-from app.core.config import get_settings
-
-settings = get_settings()
-engine = create_async_engine(
-    settings.database_url,
-    pool_pre_ping=True,
-    pool_size=settings.database_pool_size,
-    max_overflow=settings.database_max_overflow,
-)
-AsyncSessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-
-
-async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    async with AsyncSessionLocal() as session:
-        yield session
-
-
-async def check_database() -> bool:
-    from sqlalchemy import text
-
-    async with engine.connect() as connection:
-        await connection.execute(text('SELECT 1'))
-    return True
+__all__ = ['AsyncSessionLocal', 'check_database', 'engine', 'get_db']

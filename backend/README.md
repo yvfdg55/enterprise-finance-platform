@@ -63,6 +63,26 @@ alembic revision -m "describe change"
 
 The initial migration directory is intentionally empty because Phase 1 has not introduced domain tables yet. Future migrations must be reviewed before production deployment.
 
+## Phase 2 database schema
+
+Phase 2 adds the complete tenant-aware PostgreSQL schema. It includes tenants, users, roles, permissions, departments, documents and processing jobs, financial master data and transactions, sales, audit logs, agent executions, model configurations, subscription plans, and usage records. See [the schema design](../docs/DATABASE_SCHEMA.md) for the authorization model, deletion policies, indexes, and PostgreSQL Row-Level Security design.
+
+Apply migrations from `backend/`:
+
+```bash
+alembic upgrade head
+```
+
+The migration enables and forces PostgreSQL RLS on tenant-scoped tables. After the authenticated service has authorized a request, set the transaction-local context with `set_tenant_context(session, tenant_id)`; do not accept a tenant ID from an untrusted client as the source of authorization.
+
+Create synthetic demo data only in a development database:
+
+```bash
+PYTHONPATH=. python -m app.database.seed
+```
+
+The seed uses `.example` addresses, synthetic references, and placeholder object URIs. It contains no real credentials or customer data.
+
 ## Environment and security
 
 No credentials are stored in source control. Use `.env` locally (it is ignored by Git) or a secret manager in deployment. The committed `.env.example` files contain placeholders only. Replace development passwords and configure TLS, managed secrets, and restricted network access before any shared environment.

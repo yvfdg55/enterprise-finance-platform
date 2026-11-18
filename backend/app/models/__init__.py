@@ -1,0 +1,30 @@
+from app.models.entities import (
+    AgentExecution,
+    AuditLog,
+    Customer,
+    Department,
+    Document,
+    DocumentProcessingJob,
+    DocumentVersion,
+    Employee,
+    FinancialTransaction,
+    ModelConfiguration,
+    Permission,
+    Product,
+    Role,
+    RolePermission,
+    SalesRecord,
+    SubscriptionPlan,
+    Tenant,
+    UsageRecord,
+    User,
+    UserDepartmentMembership,
+)
+
+__all__ = [
+    'AgentExecution', 'AuditLog', 'Customer', 'Department', 'Document',
+    'DocumentProcessingJob', 'DocumentVersion', 'Employee', 'FinancialTransaction',
+    'ModelConfiguration', 'Permission', 'Product', 'Role', 'RolePermission',
+    'SalesRecord', 'SubscriptionPlan', 'Tenant', 'UsageRecord', 'User',
+    'UserDepartmentMembership',
+]
