@@ -1,6 +1,6 @@
-# EnterpriseMind AI Backend — Phase 1
+# EnterpriseMind AI Backend — Phase 1–3
 
-This directory contains the Phase 1 FastAPI foundation. It is intentionally limited to platform foundations, health checks, configuration, and integration-test scaffolding.
+This directory contains the FastAPI foundation, tenant-aware PostgreSQL schema, and Phase 3 document ingestion engine.
 
 ## Supported languages / اللغات المدعومة
 
@@ -49,31 +49,18 @@ cd backend
 pytest
 ```
 
-The initial tests mock external dependency checks so they can run without Docker. For a real readiness check, start the Compose services first.
+The tests mock external health checks and use SQLite for relational tests. For a real readiness check and PostgreSQL RLS test, start the Compose services and set `TEST_DATABASE_URL`.
 
-## Database migrations
+## Database migrations and seed data
 
 Alembic is configured for async PostgreSQL:
 
 ```bash
 cd backend
 alembic upgrade head
-alembic revision -m "describe change"
 ```
 
-The initial migration directory is intentionally empty because Phase 1 has not introduced domain tables yet. Future migrations must be reviewed before production deployment.
-
-## Phase 2 database schema
-
-Phase 2 adds the complete tenant-aware PostgreSQL schema. It includes tenants, users, roles, permissions, departments, documents and processing jobs, financial master data and transactions, sales, audit logs, agent executions, model configurations, subscription plans, and usage records. See [the schema design](../docs/DATABASE_SCHEMA.md) for the authorization model, deletion policies, indexes, and PostgreSQL Row-Level Security design.
-
-Apply migrations from `backend/`:
-
-```bash
-alembic upgrade head
-```
-
-The migration enables and forces PostgreSQL RLS on tenant-scoped tables. After the authenticated service has authorized a request, set the transaction-local context with `set_tenant_context(session, tenant_id)`; do not accept a tenant ID from an untrusted client as the source of authorization.
+Phase 2 adds tenants, users, roles, permissions, departments, documents, processing jobs, financial entities, audit logs, agents, model configurations, subscription plans, and usage records. Phase 3 adds extracted document elements and ingestion lifecycle fields. See [the schema design](../docs/DATABASE_SCHEMA.md) for authorization, RLS, deletion policies, and tenant isolation.
 
 Create synthetic demo data only in a development database:
 
@@ -83,6 +70,21 @@ PYTHONPATH=. python -m app.database.seed
 
 The seed uses `.example` addresses, synthetic references, and placeholder object URIs. It contains no real credentials or customer data.
 
+## Phase 3 document ingestion
+
+The ingestion API accepts PDF, DOCX, XLSX, and CSV files through `POST /documents/upload`. It enforces a size limit, safe filename, extension and content signature checks, SHA-256 checksums, malware scanning, tenant-scoped object keys, idempotency, versioning, and background parsing.
+
+```bash
+curl -X POST http://localhost:8000/documents/upload \
+  -H "X-Tenant-Id: <tenant-uuid>" \
+  -H "Idempotency-Key: monthly-pack-2026-01" \
+  -F "file=@samples/monthly-pack.pdf"
+```
+
+Use `GET /documents/{document_id}/processing-status` to track the job and `GET /documents/{document_id}/elements` to retrieve extracted elements with page/sheet/row provenance. Set `MALWARE_SCANNER=clamav` to require the ClamAV adapter; local development defaults to the explicitly named `noop` scanner and must not be used as a production security control.
+
+PDFs with no extractable text are rendered page-by-page and passed to the configured OCR provider. PaddleOCR is an optional deployment dependency; the default provider records the page as scanned and produces no text until OCR is installed/configured. This prevents silently treating an image-only PDF as an empty valid document.
+
 ## Environment and security
 
-No credentials are stored in source control. Use `.env` locally (it is ignored by Git) or a secret manager in deployment. The committed `.env.example` files contain placeholders only. Replace development passwords and configure TLS, managed secrets, and restricted network access before any shared environment.
+No credentials are stored in source control. Use `.env` locally (it is ignored by Git) or a secret manager in deployment. The committed `.env.example` files contain placeholders only. Replace development passwords and configure TLS, managed secrets, restricted network access, and a real malware scanner before any shared or production environment.

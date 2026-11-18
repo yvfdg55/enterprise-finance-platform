@@ -124,6 +124,8 @@ class Document(TimestampMixin, Base):
     document_type: Mapped[str] = mapped_column(String(50), nullable=False)
     status: Mapped[str] = mapped_column(String(30), default='pending', nullable=False)
     classification: Mapped[str] = mapped_column(String(50), default='internal', nullable=False)
+    detected_language: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    document_metadata: Mapped[dict[str, Any]] = mapped_column('metadata', JSON, default=dict, nullable=False)
     retention_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     owner: Mapped[User | None] = relationship(back_populates='documents')
@@ -146,11 +148,38 @@ class DocumentVersion(TimestampMixin, Base):
 
     document: Mapped[Document] = relationship(back_populates='versions')
     processing_jobs: Mapped[list[DocumentProcessingJob]] = relationship(back_populates='document_version', cascade='all, delete-orphan')
+    elements: Mapped[list[DocumentElement]] = relationship(back_populates='document_version', cascade='all, delete-orphan')
+
+
+class DocumentElement(TimestampMixin, Base):
+    __tablename__ = 'document_elements'
+    __table_args__ = (
+        Index('ix_document_elements_tenant_version', 'tenant_id', 'document_version_id'),
+        Index('ix_document_elements_provenance', 'document_version_id', 'page_number', 'sheet_name'),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_column(primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('tenants.id', ondelete='CASCADE'), nullable=False)
+    document_version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('document_versions.id', ondelete='CASCADE'), nullable=False)
+    element_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    element_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sheet_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    row_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    column_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    provenance: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+
+    document_version: Mapped[DocumentVersion] = relationship(back_populates='elements')
 
 
 class DocumentProcessingJob(TimestampMixin, Base):
     __tablename__ = 'document_processing_jobs'
-    __table_args__ = (Index('ix_processing_jobs_tenant_status', 'tenant_id', 'status'), Index('ix_processing_jobs_queue', 'status', 'created_at'))
+    __table_args__ = (
+        UniqueConstraint('tenant_id', 'idempotency_key', name='uq_processing_jobs_tenant_idempotency'),
+        Index('ix_processing_jobs_tenant_status', 'tenant_id', 'status'),
+        Index('ix_processing_jobs_queue', 'status', 'created_at'),
+    )
 
     id: Mapped[uuid.UUID] = uuid_column(primary_key=True)
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('tenants.id', ondelete='CASCADE'), nullable=False)
@@ -158,6 +187,10 @@ class DocumentProcessingJob(TimestampMixin, Base):
     stage: Mapped[str] = mapped_column(String(50), nullable=False)
     status: Mapped[str] = mapped_column(String(30), default='queued', nullable=False)
     attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 

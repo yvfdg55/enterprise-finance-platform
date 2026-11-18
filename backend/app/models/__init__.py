@@ -4,6 +4,7 @@ from app.models.entities import (
     Customer,
     Department,
     Document,
+    DocumentElement,
     DocumentProcessingJob,
     DocumentVersion,
     Employee,
@@ -22,7 +23,7 @@ from app.models.entities import (
 )
 
 __all__ = [
-    'AgentExecution', 'AuditLog', 'Customer', 'Department', 'Document',
+    'AgentExecution', 'AuditLog', 'Customer', 'Department', 'Document', 'DocumentElement',
     'DocumentProcessingJob', 'DocumentVersion', 'Employee', 'FinancialTransaction',
     'ModelConfiguration', 'Permission', 'Product', 'Role', 'RolePermission',
     'SalesRecord', 'SubscriptionPlan', 'Tenant', 'UsageRecord', 'User',

@@ -12,8 +12,15 @@ services:
       QDRANT_URL: http://qdrant:6333
       QDRANT_API_KEY: ${QDRANT_API_KEY:-}
       REDIS_URL: redis://redis:6379/0
+      UPLOAD_MAX_SIZE_BYTES: ${UPLOAD_MAX_SIZE_BYTES:-26214400}
+      OBJECT_STORAGE_BACKEND: ${OBJECT_STORAGE_BACKEND:-local}
+      OBJECT_STORAGE_ROOT: /var/lib/enterprisemind/objects
+      MALWARE_SCANNER: ${MALWARE_SCANNER:-noop}
+      INGESTION_MAX_RETRIES: ${INGESTION_MAX_RETRIES:-3}
     ports:
       - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - ingestion_objects:/var/lib/enterprisemind/objects
     depends_on:
       postgres:
         condition: service_healthy
@@ -95,3 +102,4 @@ volumes:
   postgres_test_data:
   qdrant_data:
   redis_data:
+  ingestion_objects:

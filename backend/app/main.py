@@ -4,6 +4,7 @@ import uuid
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.documents import router as documents_router
 from app.api.health import router as health_router
 from app.core.config import get_settings
 from app.core.exceptions import service_not_ready_handler, unexpected_exception_handler, ServiceNotReadyError
@@ -35,6 +36,7 @@ def create_app() -> FastAPI:
     application.add_exception_handler(ServiceNotReadyError, service_not_ready_handler)
     application.add_exception_handler(Exception, unexpected_exception_handler)
     application.include_router(health_router)
+    application.include_router(documents_router)
     return application
 
 

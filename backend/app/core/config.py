@@ -27,6 +27,19 @@ class Settings(BaseSettings):
     redis_timeout_seconds: float = Field(default=2.0, gt=0)
 
     health_check_timeout_seconds: float = Field(default=2.0, gt=0)
+    upload_max_size_bytes: int = Field(default=25 * 1024 * 1024, gt=0)
+    object_storage_backend: Literal['local', 's3'] = 'local'
+    object_storage_root: str = '/tmp/enterprisemind-objects'
+    object_storage_bucket: str = 'enterprisemind-documents'
+    object_storage_endpoint: str | None = None
+    object_storage_region: str = 'us-east-1'
+    object_storage_access_key: str | None = None
+    object_storage_secret_key: str | None = None
+    malware_scanner: Literal['noop', 'clamav'] = 'noop'
+    clamav_host: str = 'localhost'
+    clamav_port: int = Field(default=3310, gt=0)
+    ingestion_max_retries: int = Field(default=3, ge=0)
+    ingestion_retry_backoff_seconds: float = Field(default=2.0, gt=0)
 
     @field_validator('app_env', mode='before')
     @classmethod
