@@ -6,3 +6,17 @@ target/
 .idea/
 .vscode/
 .DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+backend/.venv/
+backend/.env
+
+# Local service data
+postgres_data/
+qdrant_data/
+redis_data/

@@ -1,11 +1,39 @@
 services:
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-en}
+      SUPPORTED_LANGUAGES: ${SUPPORTED_LANGUAGES:-ar,en}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-platform_dev}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-platform_dev}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-platform_dev}
       POSTGRES_USER: ${POSTGRES_USER:-platform_dev}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local environment}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -19,10 +47,11 @@ services:
   postgres-test:
     image: postgres:17-alpine
     restart: unless-stopped
+    profiles: ["test"]
     environment:
       POSTGRES_DB: platform_test
       POSTGRES_USER: platform_test
-      POSTGRES_PASSWORD: ${TEST_DATABASE_PASSWORD:?Set TEST_DATABASE_PASSWORD in your local environment}
+      POSTGRES_PASSWORD: ${TEST_DATABASE_PASSWORD:-change-me-test}
     ports:
       - "${TEST_POSTGRES_PORT:-5433}:5432"
     volumes:
@@ -33,6 +62,36 @@ services:
       timeout: 3s
       retries: 10
 
+  qdrant:
+    image: qdrant/qdrant:v1.13.2
+    restart: unless-stopped
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+      - "${QDRANT_GRPC_PORT:-6334}:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   postgres_data:
   postgres_test_data:
+  qdrant_data:
+  redis_data:

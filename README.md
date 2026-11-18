@@ -10,6 +10,12 @@
 
 لا حاجة إلى تثبيت Maven مسبقاً؛ استخدم `./mvnw` على Linux/macOS أو `mvnw.cmd` على Windows.
 
+## FastAPI Backend — Phase 1
+
+يتضمن المشروع أيضاً أساس backend لمنصة EnterpriseMind AI باستخدام FastAPI وPostgreSQL وQdrant وRedis، مع دعم رسائل الصحة والأخطاء بالعربية والإنجليزية. راجع [تعليمات backend](backend/README.md) للتشغيل عبر Docker Compose، أوامر الاختبارات، إعداد Alembic، ومتغيرات البيئة. نقاط الصحة هي `/health` و`/health/live` و`/health/ready`.
+
+The Phase 1 FastAPI backend is documented in [backend/README.md](backend/README.md). It includes PostgreSQL, Qdrant, Redis, Docker Compose, Alembic, structured logging, bilingual (`ar`/`en`) health and error responses, and pytest integration tests.
+
 ## Profiles وإعدادات قواعد البيانات
 
 الإعدادات المشتركة موجودة في `application.yml`، وتُفصل إعدادات كل بيئة في `application-dev.yml` و`application-test.yml` و`application-prod.yml`. عند عدم تحديد Profile صراحةً، يكون `dev` هو الافتراضي. تحديد `SPRING_PROFILES_ACTIVE=prod` يفعّل إعداد الإنتاج فقط ولا يحمّل إعداد التطوير.
