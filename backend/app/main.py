@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.documents import router as documents_router
 from app.api.chat import router as chat_router
 from app.api.analytics import router as analytics_router
+from app.api.agents import router as agents_router
 from app.api.health import router as health_router
 from app.api.semantic import router as semantic_router
 from app.core.config import get_settings
@@ -43,6 +44,7 @@ def create_app() -> FastAPI:
     application.include_router(semantic_router)
     application.include_router(chat_router)
     application.include_router(analytics_router)
+    application.include_router(agents_router)
     return application
 
 
