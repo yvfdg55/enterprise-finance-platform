@@ -12,10 +12,11 @@ from app.ingestion.queue import IngestionQueue, RedisIngestionQueue
 from app.ingestion.service import IngestionError, IngestionService
 from app.ingestion.validation import UploadValidationError
 from app.models import Document, DocumentElement, DocumentProcessingJob, DocumentVersion
+from app.api.semantic import vector_index
 
 router = APIRouter(prefix='/documents', tags=['documents'])
 settings = get_settings()
-ingestion_service = IngestionService(AsyncSessionLocal)
+ingestion_service = IngestionService(AsyncSessionLocal, vector_index=vector_index)
 ingestion_queue = RedisIngestionQueue(ingestion_service, settings) if settings.ingestion_queue_backend == 'redis' else IngestionQueue(ingestion_service)
 
 

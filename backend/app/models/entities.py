@@ -171,6 +171,30 @@ class DocumentElement(TimestampMixin, Base):
     provenance: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
 
     document_version: Mapped[DocumentVersion] = relationship(back_populates='elements')
+    embeddings: Mapped[list[DocumentEmbedding]] = relationship(back_populates='document_element', cascade='all, delete-orphan')
+
+
+class DocumentEmbedding(TimestampMixin, Base):
+    __tablename__ = 'document_embeddings'
+    __table_args__ = (
+        UniqueConstraint('tenant_id', 'document_element_id', 'embedding_version', name='uq_embedding_element_version'),
+        Index('ix_embeddings_tenant_version', 'tenant_id', 'embedding_version'),
+        Index('ix_embeddings_qdrant_point', 'qdrant_point_id'),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_column(primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('tenants.id', ondelete='CASCADE'), nullable=False)
+    document_element_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('document_elements.id', ondelete='CASCADE'), nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(255), nullable=False)
+    embedding_revision: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    embedding_version: Mapped[str] = mapped_column(String(100), nullable=False)
+    dimension: Mapped[int] = mapped_column(Integer, nullable=False)
+    normalized: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    qdrant_point_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), default='indexed', nullable=False)
+    indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    document_element: Mapped[DocumentElement] = relationship(back_populates='embeddings')
 
 
 class DocumentProcessingJob(TimestampMixin, Base):

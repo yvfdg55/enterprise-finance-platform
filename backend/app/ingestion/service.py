@@ -14,7 +14,7 @@ from app.ingestion.parsers import parser_registry
 from app.ingestion.scanning import MalwareScanError, get_malware_scanner
 from app.ingestion.storage import ObjectStorage, get_object_storage
 from app.ingestion.validation import ValidatedUpload, validate_upload
-from app.models import Document, DocumentElement, DocumentProcessingJob, DocumentVersion
+from app.models import Document, DocumentElement, DocumentEmbedding, DocumentProcessingJob, DocumentVersion
 
 
 class IngestionError(RuntimeError):
@@ -22,12 +22,13 @@ class IngestionError(RuntimeError):
 
 
 class IngestionService:
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession], storage: ObjectStorage | None = None, settings: Settings | None = None) -> None:
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession], storage: ObjectStorage | None = None, settings: Settings | None = None, vector_index: object | None = None) -> None:
         self.session_factory = session_factory
         self.settings = settings or get_settings()
         self.storage = storage or get_object_storage(self.settings)
         self.scanner = get_malware_scanner(self.settings)
         self.parsers = parser_registry()
+        self.vector_index = vector_index
 
     async def create_upload(self, tenant_id: UUID, filename: str, content_type: str | None, data: bytes, idempotency_key: str, owner_id: UUID | None = None, document_id: UUID | None = None) -> tuple[Document, DocumentVersion, DocumentProcessingJob, bool]:
         validated = validate_upload(filename, content_type, data, self.settings.upload_max_size_bytes)
@@ -91,7 +92,7 @@ class IngestionService:
                     raise IngestionError('parser_not_found')
                 result = await asyncio.to_thread(parser.parse, data, document.title)
                 job.stage = 'persisting_elements'
-                session.add_all([
+                persisted_elements = [
                     DocumentElement(
                         tenant_id=job.tenant_id,
                         document_version_id=version.id,
@@ -104,7 +105,8 @@ class IngestionService:
                         column_name=element.column_name,
                         provenance=element.provenance,
                     ) for element in result.elements
-                ])
+                ]
+                session.add_all(persisted_elements)
                 document.detected_language = result.detected_language
                 document.classification = classify_document(document.title, ' '.join(element.content for element in result.elements))
                 document.document_metadata = {**result.metadata, 'element_count': len(result.elements), 'checksum_sha256': version.checksum_sha256}
@@ -117,6 +119,27 @@ class IngestionService:
                 job.error_code = None
                 job.error_message = None
                 await session.commit()
+                # Index only after the relational transaction succeeds. The hook is
+                # optional so deployments can run ingestion without model weights.
+                if self.vector_index and persisted_elements:
+                    await self.vector_index.index_elements(
+                        tenant_id=job.tenant_id, document_id=document.id,
+                        document_version_id=version.id, elements=persisted_elements,
+                    )
+                    for element in persisted_elements:
+                        session.add(DocumentEmbedding(
+                            tenant_id=job.tenant_id, document_element_id=element.id,
+                            embedding_model=self.vector_index.embedder.settings.model_name,
+                            embedding_revision=self.vector_index.embedder.settings.revision,
+                            embedding_version=self.vector_index.embedder.settings.version,
+                            dimension=self.vector_index.embedder.dimension,
+                            normalized=self.vector_index.embedder.settings.normalize,
+                            qdrant_point_id=self.vector_index._point_id(
+                                job.tenant_id, element.id, self.vector_index.embedder.settings.version,
+                            ),
+                            indexed_at=datetime.now(timezone.utc), status='indexed',
+                        ))
+                    await session.commit()
             except Exception as exc:
                 await session.rollback()
                 retry = await session.get(DocumentProcessingJob, job_id)

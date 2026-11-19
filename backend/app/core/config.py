@@ -22,6 +22,13 @@ class Settings(BaseSettings):
     qdrant_url: str = 'http://localhost:6333'
     qdrant_api_key: str | None = None
     qdrant_collection: str = 'enterprise_mind_documents'
+    embedding_model_name: str = 'BAAI/bge-m3'
+    embedding_model_revision: str | None = None
+    embedding_version: str = 'bge-m3-dense-v1'
+    embedding_device: Literal['auto', 'cpu', 'cuda'] = 'auto'
+    embedding_batch_size: int = Field(default=8, ge=1)
+    embedding_max_length: int = Field(default=8192, ge=1)
+    normalize_embeddings: bool = True
 
     redis_url: str = 'redis://localhost:6379/0'
     redis_timeout_seconds: float = Field(default=2.0, gt=0)
