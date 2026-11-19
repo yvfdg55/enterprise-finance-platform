@@ -55,7 +55,10 @@ async def reindex_document(document_id: UUID, x_tenant_id: UUID = Header(..., al
         elements = (await session.scalars(select(DocumentElement).where(
             DocumentElement.document_version_id == version.id, DocumentElement.tenant_id == x_tenant_id
         ).order_by(DocumentElement.element_index))).all()
-        count = await vector_index.reindex_document(x_tenant_id, document_id, version.id, elements)
+        count = await vector_index.reindex_document(
+            x_tenant_id, document_id, version.id, elements,
+            document_name=document.title, language=document.detected_language,
+        )
         return {'document_id': str(document_id), 'version_id': str(version.id), 'indexed_elements': count,
                 'embedding_version': settings.embedding_version}
 

@@ -29,6 +29,19 @@ class Settings(BaseSettings):
     embedding_batch_size: int = Field(default=8, ge=1)
     embedding_max_length: int = Field(default=8192, ge=1)
     normalize_embeddings: bool = True
+    rag_reranker_model_name: str = 'BAAI/bge-reranker-v2-m3'
+    rag_reranker_device: Literal['auto', 'cpu', 'cuda'] = 'auto'
+    rag_use_reranker_model: bool = False
+    rag_top_k_dense: int = Field(default=20, ge=1)
+    rag_top_k_bm25: int = Field(default=20, ge=1)
+    rag_top_k_final: int = Field(default=8, ge=1)
+    rag_min_evidence: int = Field(default=1, ge=1)
+    rag_minimum_score: float = Field(default=0.15, ge=0, le=1)
+    rag_context_max_chars: int = Field(default=18000, ge=1000)
+    rag_generation_model: str = 'Qwen/Qwen2.5-7B-Instruct'
+    rag_llm_api_base: str | None = None
+    rag_llm_api_key: str | None = None
+    rag_conversation_max_messages: int = Field(default=12, ge=1)
 
     redis_url: str = 'redis://localhost:6379/0'
     redis_timeout_seconds: float = Field(default=2.0, gt=0)

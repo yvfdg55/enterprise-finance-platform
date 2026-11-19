@@ -125,6 +125,7 @@ class IngestionService:
                     await self.vector_index.index_elements(
                         tenant_id=job.tenant_id, document_id=document.id,
                         document_version_id=version.id, elements=persisted_elements,
+                        document_name=document.title, language=document.detected_language,
                     )
                     for element in persisted_elements:
                         session.add(DocumentEmbedding(

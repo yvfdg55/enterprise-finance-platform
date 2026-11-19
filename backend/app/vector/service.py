@@ -73,7 +73,9 @@ class VectorIndex:
 
     async def index_elements(self, tenant_id: uuid.UUID | str, document_id: uuid.UUID | str,
                              document_version_id: uuid.UUID | str, elements: Sequence[Any],
-                             department_id: uuid.UUID | str | None = None) -> int:
+                             department_id: uuid.UUID | str | None = None,
+                             document_name: str | None = None,
+                             language: str | None = None) -> int:
         if not tenant_id:
             raise ValueError('tenant_id is required')
         if not elements:
@@ -93,7 +95,9 @@ class VectorIndex:
                 'document_id': str(document_id), 'document_version_id': str(document_version_id),
                 'element_id': str(element_id), 'element_type': self._value(element, 'element_type'),
                 'page_number': self._value(element, 'page_number'), 'sheet_name': self._value(element, 'sheet_name'),
-                'language': self._value(element, 'language'), 'embedding_model': self.embedder.settings.model_name,
+                'language': self._value(element, 'language', language), 'document_name': document_name,
+                'source_passage': self._value(element, 'content', ''),
+                'embedding_model': self.embedder.settings.model_name,
                 'embedding_revision': self.embedder.settings.revision, 'embedding_version': self.embedder.settings.version,
             }
             points.append(models.PointStruct(
@@ -131,7 +135,9 @@ class VectorIndex:
 
     async def reindex_document(self, tenant_id: uuid.UUID | str, document_id: uuid.UUID | str,
                                document_version_id: uuid.UUID | str, elements: Sequence[Any],
-                               department_id: uuid.UUID | str | None = None) -> int:
+                               department_id: uuid.UUID | str | None = None,
+                               document_name: str | None = None,
+                               language: str | None = None) -> int:
         if not tenant_id:
             raise ValueError('tenant_id is required')
         await self.client.delete(
@@ -139,4 +145,4 @@ class VectorIndex:
             points_selector=models.FilterSelector(filter=self._tenant_filter(tenant_id, document_id=document_id)),
             wait=True,
         )
-        return await self.index_elements(tenant_id, document_id, document_version_id, elements, department_id)
+        return await self.index_elements(tenant_id, document_id, document_version_id, elements, department_id, document_name, language)

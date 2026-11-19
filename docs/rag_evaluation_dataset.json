@@ -1,0 +1,14 @@
+[
+  {
+    "query": "What is the revenue?",
+    "language": "en",
+    "relevant_element_ids": ["fixture-en-1"],
+    "expected_answer_terms": ["revenue"]
+  },
+  {
+    "query": "ما هو صافي الربح؟",
+    "language": "ar",
+    "relevant_element_ids": ["fixture-ar-1"],
+    "expected_answer_terms": ["صافي", "الربح"]
+  }
+]

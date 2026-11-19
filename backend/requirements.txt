@@ -20,3 +20,4 @@ python-multipart==0.0.20
 transformers==4.48.3
 torch==2.5.1
 numpy==2.2.2
+rank-bm25==0.2.2
