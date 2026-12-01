@@ -125,6 +125,8 @@
 
 ## فحوص التشغيل المسجلة
 
+الملاحظات التي تذكر تعذر التشغيل المحلي أو عدم تشغيل الاختبارات الشاملة أدناه تاريخية، ولا تصف آخر تحقق موثق.
+
 - `./mvnw -B -DskipTests compile`: نجح بعد تثبيت JDK 21 الكامل، مع تجميع 355 ملف Java.
 - `./mvnw -B -Dtest=InternalTransferValidationTests test`: نجح، 3 اختبارات، 0 فشل.
 - `./mvnw -B -Dtest=HmacPaymentProviderSignatureVerifierTests,PaymentProviderCallbackServiceTests test`: نجح، 6 اختبارات، 0 فشل.
@@ -138,6 +140,7 @@
 - `./mvnw -B -DskipTests compile`: نجح بعد إضافة دورة القرض 6.4b، مع تجميع 388 ملف Java.
 - `./mvnw -B -Dtest='*Tests' test`: تعذر محليًا قبل بدء اختبارات قاعدة البيانات بسبب غياب `TEST_DATABASE_PASSWORD` واتصال PostgreSQL، وسيكون CI مع PostgreSQL هو فحص الترحيلات والتكامل المعتمد.
 - `./mvnw -B -DskipTests compile`: نجح بعد إضافة V57 والسداد المبكر وإعادة الجدولة، مع تجميع 389 ملف Java.
+- 2026-12-01: `TEST_DATABASE_PASSWORD=change-me-test SPRING_PROFILES_ACTIVE=test ./mvnw -B verify` نجح على PostgreSQL 17.12 وJava 21؛ **230 اختبارًا، 0 إخفاق، 0 أخطاء، 0 تخطٍ**، مع نجاح بناء وإعادة تغليف التطبيق.
 
 ## مخرجات كل مرحلة
 
