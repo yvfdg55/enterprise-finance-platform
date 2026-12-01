@@ -19,6 +19,7 @@ import java.util.UUID;
 import com.example.platform.reconciliation.application.FinancialReconciliationService;
 import com.example.platform.reconciliation.domain.ReconciliationFinding;
 import com.example.platform.reconciliation.domain.ReconciliationReport;
+import com.example.platform.reconciliation.persistence.ReconciliationRunHistoryRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
@@ -36,6 +37,9 @@ class FinancialReconciliationIntegrationTests {
 
     @Autowired
     private FinancialReconciliationService service;
+
+    @Autowired
+    private ReconciliationRunHistoryRepository history;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -303,6 +307,36 @@ class FinancialReconciliationIntegrationTests {
         assertEquals("repeatable read", report.transactionIsolation());
         assertTrue(report.transactionReadOnly());
         assertTrue(report.findings().stream().allMatch(f -> f.explanation() != null));
+    }
+
+    @Test
+    void storesCompletedRunAndFindingsOnlyAfterReadOnlyScanCompletes() {
+        Fixture f = new Fixture(jdbc);
+        try {
+            f.policy();
+            String entry = f.entry("POSTED", "HISTORY_TEST", null, null);
+            f.line(entry, "DEBIT", "10.00", f.account("HISTORY_A"));
+            String credit = f.line(entry, "CREDIT", "10.00", f.account("HISTORY_B"));
+            f.updateNumeric("ledger_journal_lines", "line_id", credit, "amount", "9.00");
+
+            ReconciliationReport report = service.reconcile(Locale.ENGLISH);
+            assertTrue(report.findings().stream()
+                    .anyMatch(finding -> finding.discrepancyCode().equals("GL_UNBALANCED_POSTED_ENTRY")));
+
+            history.store(report);
+
+            assertEquals(1, jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM reconciliation_runs WHERE run_id = ?
+                    """, Integer.class, report.reconciliationRunId()));
+            assertEquals(report.findings().size(), jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM reconciliation_findings WHERE run_id = ?
+                    """, Integer.class, report.reconciliationRunId()));
+            assertEquals(report.findings().size(), jdbc.queryForObject("""
+                    SELECT finding_count FROM reconciliation_runs WHERE run_id = ?
+                    """, Integer.class, report.reconciliationRunId()));
+        } finally {
+            f.cleanup();
+        }
     }
 
     @Test
