@@ -246,6 +246,15 @@ class FinancialOperationEngineIntegrationTests {
                 SELECT COUNT(*) FROM audit_events WHERE operation_id = ? AND result_code LIKE '%private%'
                 """, Integer.class, failed.operationId()));
 
+        AtomicInteger retryCalls = new AtomicInteger();
+        FinancialOperationRecord failedReplay = operations.execute(failed.operationId(), context -> {
+            retryCalls.incrementAndGet();
+            return postAndCapture(context);
+        });
+        assertEquals(failed.operationId(), failedReplay.operationId());
+        assertEquals(FinancialOperationStatus.FAILED, failedReplay.status());
+        assertEquals(0, retryCalls.get());
+
         FinancialOperationCommand recoveryCommand = withKey(command, "engine-recovery-" + UUID.randomUUID());
         FinancialOperationRecord recovery = operations.initiateRecovery(failed.operationId(), recoveryCommand);
         assertEquals(failed.operationId(), recovery.recoveryOfOperationId());
