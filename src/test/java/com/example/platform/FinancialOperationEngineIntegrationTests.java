@@ -302,6 +302,56 @@ class FinancialOperationEngineIntegrationTests {
     }
 
     @Test
+    void failureRecordingDatabaseErrorLeavesOperationRetryableWithoutDuplicateEffects() {
+        FinancialOperationRecord operation = operations.initiate(
+                command("engine-failure-recording-outage-" + UUID.randomUUID(), new BigDecimal("4.00"), true));
+        jdbc.execute("""
+                CREATE OR REPLACE FUNCTION tx_engine_reject_failed_update_fn()
+                RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NEW.status = 'FAILED' THEN
+                        RAISE EXCEPTION 'forced failure-state persistence outage' USING ERRCODE = 'P0001';
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$
+                """);
+        jdbc.execute("""
+                CREATE TRIGGER tx_engine_reject_failed_update
+                BEFORE UPDATE ON transaction_engine_operations
+                FOR EACH ROW EXECUTE FUNCTION tx_engine_reject_failed_update_fn()
+                """);
+
+        try {
+            assertThrows(DataAccessException.class, () -> operations.execute(operation.operationId(), context -> {
+                postAndCapture(context);
+                throw new IllegalStateException("deterministic failure before failure-state persistence");
+            }));
+        } finally {
+            jdbc.execute("DROP TRIGGER IF EXISTS tx_engine_reject_failed_update ON transaction_engine_operations");
+            jdbc.execute("DROP FUNCTION IF EXISTS tx_engine_reject_failed_update_fn()");
+        }
+
+        FinancialOperationRecord retryable = operations.get(operation.operationId());
+        assertEquals(FinancialOperationStatus.INITIATED, retryable.status());
+        assertNull(retryable.ledgerEntryId());
+        assertNull(retryable.reservationId());
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ledger_journal_entries
+                WHERE source_code = 'CUSTOMER_ACCOUNT' AND source_id = ? AND reason_code = 'TX_ENGINE_EXEC'
+                """, Integer.class, accountId));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM customer_account_balance_reservations
+                WHERE source_type = 'TRANSACTION_ENGINE' AND source_id = ?
+                """, Integer.class, operation.operationId()));
+
+        FinancialOperationRecord completed = operations.execute(operation.operationId(), this::postAndCapture);
+        assertEquals(FinancialOperationStatus.COMPLETED, completed.status());
+        assertNotNull(completed.ledgerEntryId());
+        assertNotNull(completed.reservationId());
+    }
+
+    @Test
     void competingFundedOperationsCannotSpendTheSameAvailableBalanceTwice() throws Exception {
         FinancialOperationRecord first = operations.initiate(
                 command("engine-funds-race-first-" + UUID.randomUUID(), new BigDecimal("15.00"), true));
