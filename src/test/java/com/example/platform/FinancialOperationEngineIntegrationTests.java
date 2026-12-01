@@ -256,8 +256,9 @@ class FinancialOperationEngineIntegrationTests {
 
     @Test
     void abruptWorkerFailureRollsBackAndAllowsDeterministicRetry() {
-        FinancialOperationRecord operation = operations.initiate(
-                command("engine-abrupt-failure-" + UUID.randomUUID(), new BigDecimal("4.00"), true));
+        FinancialOperationCommand request = command("engine-abrupt-failure-" + UUID.randomUUID(),
+                new BigDecimal("4.00"), true);
+        FinancialOperationRecord operation = operations.initiate(request);
 
         assertThrows(AssertionError.class, () -> operations.execute(operation.operationId(), context -> {
             postAndCapture(context);
@@ -276,6 +277,14 @@ class FinancialOperationEngineIntegrationTests {
                 SELECT COUNT(*) FROM customer_account_balance_reservations
                 WHERE source_type = 'TRANSACTION_ENGINE' AND source_id = ?
                 """, Integer.class, operation.operationId()));
+
+        FinancialOperationRecord replay = operations.initiate(request);
+        assertEquals(operation.operationId(), replay.operationId());
+        assertEquals(FinancialOperationStatus.INITIATED, replay.status());
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM transaction_engine_operations
+                WHERE idempotency_key_hash = encode(sha256(?::bytea), 'hex')
+                """, Integer.class, request.idempotencyKey().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
 
         FinancialOperationRecord retried = operations.execute(operation.operationId(), this::postAndCapture);
         assertEquals(FinancialOperationStatus.COMPLETED, retried.status());
