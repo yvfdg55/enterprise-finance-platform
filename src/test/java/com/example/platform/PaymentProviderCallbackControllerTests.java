@@ -15,8 +15,10 @@ import com.example.platform.payment.application.PaymentProviderCallbackService;
 import com.example.platform.payment.application.PaymentRequestService;
 import com.example.platform.payment.persistence.PaymentProviderInboxRepository;
 import com.example.platform.privacy.application.PrivacyRedactor;
+import com.example.platform.config.LocaleConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -25,6 +27,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = com.example.platform.payment.api.PaymentRequestController.class)
 @AutoConfigureMockMvc(addFilters = false)
+@Import(LocaleConfiguration.class)
 class PaymentProviderCallbackControllerTests {
     @Autowired private MockMvc mockMvc;
     @MockBean private PaymentRequestService payments;
